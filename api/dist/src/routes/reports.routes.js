@@ -1,0 +1,12 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const reports_controller_1 = require("../controllers/reports.controller");
+const authenticate_1 = require("../middleware/authenticate");
+const router = (0, express_1.Router)({ mergeParams: true });
+router.use(authenticate_1.authenticate);
+router.get('/summary', reports_controller_1.ReportsController.summary);
+router.get('/burndown', reports_controller_1.ReportsController.burndown);
+router.get('/velocity', reports_controller_1.ReportsController.velocity);
+router.get('/time', reports_controller_1.ReportsController.time);
+exports.default = router;

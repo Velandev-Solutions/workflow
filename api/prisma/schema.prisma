@@ -1,0 +1,347 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String          @id @default(uuid())
+  email             String          @unique
+  passwordHash      String
+  name              String
+  avatarUrl         String?
+  bio               String?
+  timezone          String          @default("Asia/Kolkata")
+  isEmailVerified   Boolean         @default(false)
+  isActive          Boolean         @default(true)
+  lastLoginAt       DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  orgMembers        OrgMember[]
+  projectMembers    ProjectMember[]
+  issuesAssigned    Issue[]         @relation("assignee")
+  issuesReported    Issue[]         @relation("reporter")
+  comments          IssueComment[]
+  attachments       IssueAttachment[]
+  timeLogs          TimeLog[]
+  notifications     Notification[]
+  refreshTokens     RefreshToken[]
+  issueHistory      IssueHistory[]
+  createdProjects   Project[]       @relation("createdProjects")
+  leadProjects      Project[]       @relation("leadProjects")
+  createdSprints    Sprint[]        @relation("createdSprints")
+  createdIssueLinks IssueLink[]
+  auditLogs         AuditLog[]
+  sentInvites       Invitation[]    @relation("sentInvites")
+  verificationTokens VerificationToken[]
+}
+
+model Organization {
+  id          String      @id @default(uuid())
+  name        String
+  slug        String      @unique
+  logoUrl     String?
+  plan        String      @default("free") // free, pro, enterprise
+  settings    String      @default("{}")
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  members     OrgMember[]
+  projects    Project[]
+  auditLogs   AuditLog[]
+  invitations Invitation[]
+}
+
+model OrgMember {
+  id          String       @id @default(uuid())
+  orgId       String
+  userId      String
+  role        String       @default("member") // owner, admin, member
+  joinedAt    DateTime     @default(now())
+
+  org         Organization @relation(fields: [orgId], references: [id])
+  user        User         @relation(fields: [userId], references: [id])
+
+  @@unique([orgId, userId])
+}
+
+model Project {
+  id           String      @id @default(uuid())
+  orgId        String
+  name         String
+  key          String
+  description  String?
+  icon         String?
+  color        String      @default("#3B82F6")
+  status       String      @default("active") // active, archived, deleted
+  template     String      @default("scrum") // scrum, kanban, simple
+  leadId       String?
+  issueCounter Int         @default(0)
+  createdBy    String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  org          Organization @relation(fields: [orgId], references: [id])
+  lead         User?        @relation("leadProjects", fields: [leadId], references: [id])
+  creator      User         @relation("createdProjects", fields: [createdBy], references: [id])
+
+  members      ProjectMember[]
+  statuses     IssueStatus[]
+  labels       Label[]
+  sprints      Sprint[]
+  issues       Issue[]
+
+  @@unique([orgId, key])
+}
+
+model ProjectMember {
+  id          String    @id @default(uuid())
+  projectId   String
+  userId      String
+  role        String    @default("member") // owner, manager, member, viewer
+  joinedAt    DateTime  @default(now())
+
+  project     Project   @relation(fields: [projectId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@unique([projectId, userId])
+}
+
+model IssueStatus {
+  id          String    @id @default(uuid())
+  projectId   String
+  name        String
+  color       String
+  category    String    // todo, in_progress, done
+  position    Int
+  isDefault   Boolean   @default(false)
+
+  project     Project   @relation(fields: [projectId], references: [id])
+  issues      Issue[]
+
+  @@unique([projectId, position])
+}
+
+model Label {
+  id          String    @id @default(uuid())
+  projectId   String
+  name        String
+  color       String
+
+  project     Project   @relation(fields: [projectId], references: [id])
+  issueLabels IssueLabel[]
+}
+
+model Sprint {
+  id          String    @id @default(uuid())
+  projectId   String
+  name        String
+  goal        String?
+  status      String    @default("planning") // planning, active, completed
+  startDate   DateTime?
+  endDate     DateTime?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project     Project   @relation(fields: [projectId], references: [id])
+  creator     User      @relation("createdSprints", fields: [createdBy], references: [id])
+  issues      Issue[]
+}
+
+model Issue {
+  id             String    @id @default(uuid())
+  projectId      String
+  issueNumber    Int
+  title          String
+  description    String?
+  type           String    @default("task") // epic, story, task, bug, sub_task
+  priority       String    @default("none") // critical, high, medium, low, none
+  statusId       String
+  assigneeId     String?
+  reporterId     String
+  sprintId       String?
+  parentId       String?
+  storyPoints    Int?
+  dueDate        DateTime?
+  estimatedHours Float?
+  loggedHours    Float     @default(0)
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project        Project   @relation(fields: [projectId], references: [id])
+  status         IssueStatus @relation(fields: [statusId], references: [id])
+  assignee       User?     @relation("assignee", fields: [assigneeId], references: [id])
+  reporter       User      @relation("reporter", fields: [reporterId], references: [id])
+  sprint         Sprint?   @relation(fields: [sprintId], references: [id])
+  parent         Issue?    @relation("subtasks", fields: [parentId], references: [id])
+  subtasks       Issue[]   @relation("subtasks")
+
+  labels         IssueLabel[]
+  links          IssueLink[]   @relation("source")
+  linkedFrom     IssueLink[]   @relation("target")
+  comments       IssueComment[]
+  attachments    IssueAttachment[]
+  history        IssueHistory[]
+  timeLogs       TimeLog[]
+
+  @@unique([projectId, issueNumber])
+}
+
+model IssueLabel {
+  issueId   String
+  labelId   String
+
+  issue     Issue @relation(fields: [issueId], references: [id])
+  label     Label @relation(fields: [labelId], references: [id])
+
+  @@id([issueId, labelId])
+}
+
+model IssueLink {
+  id              String    @id @default(uuid())
+  sourceIssueId   String
+  targetIssueId   String
+  linkType        String    // blocks, is_blocked_by, relates_to, duplicates, is_duplicated_by
+  createdBy       String
+  createdAt       DateTime  @default(now())
+
+  sourceIssue     Issue @relation("source", fields: [sourceIssueId], references: [id])
+  targetIssue     Issue @relation("target", fields: [targetIssueId], references: [id])
+  creator         User  @relation(fields: [createdBy], references: [id])
+}
+
+model IssueComment {
+  id          String    @id @default(uuid())
+  issueId     String
+  authorId    String
+  content     String
+  parentId    String?
+  isEdited    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  issue       Issue     @relation(fields: [issueId], references: [id])
+  author      User      @relation(fields: [authorId], references: [id])
+  parent      IssueComment? @relation("replies", fields: [parentId], references: [id])
+  replies     IssueComment[] @relation("replies")
+}
+
+model IssueAttachment {
+  id          String    @id @default(uuid())
+  issueId     String
+  uploaderId  String
+  filename    String
+  fileUrl     String
+  fileSize    Int
+  mimeType    String
+  createdAt   DateTime  @default(now())
+
+  issue       Issue     @relation(fields: [issueId], references: [id])
+  uploader    User      @relation(fields: [uploaderId], references: [id])
+}
+
+model IssueHistory {
+  id          String    @id @default(uuid())
+  issueId     String
+  userId      String
+  action      String
+  oldValue    String?
+  newValue    String?
+  createdAt   DateTime  @default(now())
+
+  issue       Issue     @relation(fields: [issueId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+}
+
+model TimeLog {
+  id          String    @id @default(uuid())
+  issueId     String
+  userId      String
+  hours       Float
+  description String?
+  loggedDate  DateTime
+  createdAt   DateTime  @default(now())
+
+  issue       Issue     @relation(fields: [issueId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+}
+
+model Notification {
+  id          String    @id @default(uuid())
+  userId      String
+  type        String
+  title       String
+  body        String
+  metadata    String    @default("{}")
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  user        User      @relation(fields: [userId], references: [id])
+}
+
+model RefreshToken {
+  id          String    @id @default(uuid())
+  userId      String
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  userAgent   String?
+  ipAddress   String?
+  createdAt   DateTime  @default(now())
+
+  user        User      @relation(fields: [userId], references: [id])
+}
+
+model AuditLog {
+  id          String    @id @default(uuid())
+  orgId       String
+  actorId     String
+  action      String
+  targetType  String
+  targetId    String?
+  metadata    String    @default("{}")
+  ipAddress   String?
+  createdAt   DateTime  @default(now())
+
+  org         Organization @relation(fields: [orgId], references: [id])
+  actor       User         @relation(fields: [actorId], references: [id])
+}
+
+model Invitation {
+  id          String       @id @default(uuid())
+  orgId       String
+  email       String
+  role        String       @default("member")
+  projectId   String?
+  projectRole String?
+  tokenHash   String       @unique
+  status      String       @default("pending")
+  invitedById String
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  org         Organization @relation(fields: [orgId], references: [id])
+  invitedBy   User         @relation("sentInvites", fields: [invitedById], references: [id])
+}
+
+model VerificationToken {
+  id        String   @id @default(uuid())
+  userId    String
+  type      String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
+}
