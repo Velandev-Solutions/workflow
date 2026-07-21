@@ -34,7 +34,9 @@ const io = new Server(server, {
       if (isDev && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
         return callback(null, true);
       }
-      if (origin === config.frontendUrl) return callback(null, true);
+      if (origin === config.frontendUrl || origin === 'https://workflow.velandev.in') {
+        return callback(null, true);
+      }
       callback(new Error(`CORS blocked: ${origin}`));
     },
     methods: ['GET', 'POST'],
@@ -48,6 +50,10 @@ const corsOptions = {
     if (!origin) return callback(null, true);
     // In dev: allow any localhost/127.0.0.1 port
     if (isDev && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      return callback(null, true);
+    }
+    // Explicitly allow workflow.velandev.in
+    if (origin === 'https://workflow.velandev.in') {
       return callback(null, true);
     }
     // In prod: only allow configured FRONTEND_URL
