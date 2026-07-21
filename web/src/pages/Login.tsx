@@ -241,13 +241,6 @@ export default function Login() {
               </button>
             </form>
 
-            {/* Register link */}
-            <p className="mt-6 text-center text-sm text-gray-500 dark:text-gray-400">
-              Don't have an account?{' '}
-              <Link to="/register" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
-                Create a workspace
-              </Link>
-            </p>
 
             {/* Footer */}
             <div className="mt-12 pt-6 border-t border-gray-100 dark:border-gray-800 text-center">
