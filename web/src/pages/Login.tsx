@@ -3,61 +3,17 @@ import { useNavigate, Link, Navigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { Eye, EyeOff, ArrowRight, CheckCircle2, Zap, Shield, Users } from 'lucide-react';
 
-// Velandev logo as inline SVG — reproduced from brand asset
+// Velandev logo
 function VelandevLogo({ size = 64, className = '' }: { size?: number; className?: string }) {
   return (
-    <svg
+    <img
+      src="/test.jpeg"
+      alt="Velandev Logo"
       width={size}
       height={size}
-      viewBox="0 0 200 200"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
       className={className}
-    >
-      {/* V shape left arm */}
-      <path d="M20 30 L100 170 L100 170" stroke="#111827" strokeWidth="22" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
-      {/* V shape right arm — blue */}
-      <path d="M100 170 L180 30" stroke="url(#blueGrad)" strokeWidth="22" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
-      {/* Peacock head/beak area */}
-      <ellipse cx="55" cy="48" rx="16" ry="20" fill="#111827"/>
-      <path d="M44 42 L35 38" stroke="#1e40af" strokeWidth="5" strokeLinecap="round"/>
-      {/* Peacock eye */}
-      <circle cx="57" cy="44" r="5" fill="white"/>
-      <circle cx="58" cy="44" r="2.5" fill="#1d4ed8"/>
-      {/* Feather crest */}
-      <path d="M52 28 Q55 15 58 10" stroke="#1e40af" strokeWidth="3.5" strokeLinecap="round"/>
-      <circle cx="58" cy="9" r="4" fill="#3b82f6"/>
-      <path d="M58 28 Q63 13 68 8" stroke="#2563eb" strokeWidth="3" strokeLinecap="round"/>
-      <circle cx="68" cy="7" r="3.5" fill="#60a5fa"/>
-      <path d="M64 30 Q72 18 78 14" stroke="#3b82f6" strokeWidth="3" strokeLinecap="round"/>
-      <circle cx="79" cy="13" r="3" fill="#93c5fd"/>
-      {/* Flowing blue wing / tail feather */}
-      <path d="M110 50 Q150 30 175 40 Q160 80 140 100 Q120 70 110 50Z"
-        fill="url(#wingGrad)" opacity="0.9"/>
-      {/* Code eye on wing */}
-      <ellipse cx="148" cy="72" rx="18" ry="12" fill="#1e40af" opacity="0.9"/>
-      <ellipse cx="148" cy="72" rx="10" ry="8" fill="#1d4ed8"/>
-      <text x="140" y="76" fontSize="9" fill="#93c5fd" fontFamily="monospace" fontWeight="bold">{"</>"}</text>
-      {/* Inner blue feather accent */}
-      <path d="M108 55 Q130 40 155 48 Q145 70 128 82 Q115 66 108 55Z"
-        fill="url(#innerWingGrad)" opacity="0.7"/>
-      {/* Gradient defs */}
-      <defs>
-        <linearGradient id="blueGrad" x1="100" y1="30" x2="180" y2="170" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#1e40af"/>
-          <stop offset="100%" stopColor="#3b82f6"/>
-        </linearGradient>
-        <linearGradient id="wingGrad" x1="110" y1="40" x2="180" y2="110" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#1e3a8a"/>
-          <stop offset="50%" stopColor="#2563eb"/>
-          <stop offset="100%" stopColor="#38bdf8"/>
-        </linearGradient>
-        <linearGradient id="innerWingGrad" x1="108" y1="45" x2="155" y2="82" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#1e40af"/>
-          <stop offset="100%" stopColor="#60a5fa"/>
-        </linearGradient>
-      </defs>
-    </svg>
+      style={{ objectFit: 'contain' }}
+    />
   );
 }
 
@@ -263,13 +219,7 @@ export default function Login() {
                 </div>
               </div>
 
-              {/* Demo hint */}
-              <div className="flex items-center gap-2 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/50 rounded-xl">
-                <CheckCircle2 size={14} className="text-blue-500 flex-shrink-0" />
-                <p className="text-xs text-blue-700 dark:text-blue-400">
-                  <strong>Demo:</strong> demo@flowdesk.io / password123
-                </p>
-              </div>
+
 
               {/* Submit */}
               <button
