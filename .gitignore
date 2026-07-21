@@ -1,0 +1,17 @@
+# Secrets / environment
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Prisma local DB
+*.db
+*.db-journal
+
+# Logs
+*.log
