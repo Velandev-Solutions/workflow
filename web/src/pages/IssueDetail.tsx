@@ -7,7 +7,10 @@ import { MemberAvatar } from '../components/MemberAvatar';
 import { PriorityBadge } from '../components/PriorityBadge';
 import { toast } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { ArrowLeft, Edit2, Check, X, Trash2 } from 'lucide-react';
+import { TestCaseCard } from '../components/TestCaseCard';
+import { TestCaseData } from '../components/testCaseMeta';
+import { TestCaseModal } from '../components/TestCaseModal';
+import { ArrowLeft, Edit2, Check, X, Trash2, Plus } from 'lucide-react';
 
 const PRIORITY_OPTIONS = ['critical', 'high', 'medium', 'low', 'none'];
 const TYPE_OPTIONS = ['epic', 'story', 'task', 'bug', 'sub_task'];
@@ -16,7 +19,10 @@ export default function IssueDetail() {
   const { id: projectId, issueId } = useParams<{ id: string; issueId: string }>();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'comments' | 'history' | 'timelogs'>('comments');
+  const [activeTab, setActiveTab] = useState<'comments' | 'history' | 'timelogs' | 'tests'>('comments');
+  const [editingTest, setEditingTest] = useState<TestCaseData | null>(null);
+  const [creatingTest, setCreatingTest] = useState(false);
+  const [deletingTest, setDeletingTest] = useState<TestCaseData | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [editingDesc, setEditingDesc] = useState(false);
@@ -62,6 +68,23 @@ export default function IssueDetail() {
     queryKey: ['timelogs', issueId],
     queryFn: () => api.get(`/issues/${issueId}/timelogs`).then(r => r.data.data || []),
     enabled: !!issueId && activeTab === 'timelogs'
+  });
+
+  const testsQ = useQuery({
+    queryKey: ['test-cases', projectId, 'issue', issueId],
+    queryFn: () => api.get(`/projects/${projectId}/test-cases`, { params: { issueId } }).then(r => (r.data.data || []) as TestCaseData[]),
+    enabled: !!projectId && !!issueId
+  });
+
+  const deleteTestMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/test-cases/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['test-cases', projectId] });
+      qc.invalidateQueries({ queryKey: ['test-summary', projectId] });
+      setDeletingTest(null);
+      toast('success', 'Test case deleted');
+    },
+    onError: () => toast('error', 'Could not delete the test case')
   });
 
   const issue = issueQ.data;
@@ -221,7 +244,7 @@ export default function IssueDetail() {
           {/* Tabs */}
           <div className="border-b border-gray-200 dark:border-gray-700 mb-4">
             <div className="flex gap-1">
-              {(['comments', 'history', 'timelogs'] as const).map(tab => (
+              {(['comments', 'tests', 'history', 'timelogs'] as const).map(tab => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
@@ -231,14 +254,48 @@ export default function IssueDetail() {
                       : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white'
                   }`}
                 >
-                  {tab === 'timelogs' ? 'Time Log' : tab.charAt(0).toUpperCase() + tab.slice(1)}
+                  {tab === 'timelogs' ? 'Time Log' : tab === 'tests' ? 'Test Cases' : tab.charAt(0).toUpperCase() + tab.slice(1)}
                   {tab === 'comments' && issue.comments?.length > 0 && (
                     <span className="ml-1.5 text-xs text-gray-400">({issue.comments.length})</span>
+                  )}
+                  {tab === 'tests' && (testsQ.data?.length ?? 0) > 0 && (
+                    <span className="ml-1.5 text-xs text-gray-400">({testsQ.data!.length})</span>
                   )}
                 </button>
               ))}
             </div>
           </div>
+
+          {/* Test cases */}
+          {activeTab === 'tests' && (
+            <div className="space-y-3">
+              {canEdit && (
+                <button
+                  onClick={() => setCreatingTest(true)}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  <Plus size={14} /> Add test case
+                </button>
+              )}
+              {testsQ.isLoading ? (
+                <p className="text-sm text-gray-400">Loading…</p>
+              ) : (testsQ.data || []).length === 0 ? (
+                <p className="text-sm text-gray-400">No test cases for this issue yet.</p>
+              ) : (
+                (testsQ.data || []).map(tc => (
+                  <TestCaseCard
+                    key={tc.id}
+                    tc={tc}
+                    canRun={canEdit}
+                    canEdit={canEdit}
+                    canDelete={canDelete}
+                    onEdit={setEditingTest}
+                    onDelete={setDeletingTest}
+                  />
+                ))
+              )}
+            </div>
+          )}
 
           {/* Comments */}
           {activeTab === 'comments' && (
@@ -528,6 +585,27 @@ export default function IssueDetail() {
           danger
           onConfirm={() => deleteMutation.mutate()}
           onCancel={() => setShowDeleteConfirm(false)}
+        />
+      )}
+
+      {(creatingTest || editingTest) && projectId && (
+        <TestCaseModal
+          projectId={projectId}
+          testCase={editingTest}
+          issueId={issueId}
+          issues={[{ id: issue.id, issueNumber: issue.issueNumber, title: issue.title }]}
+          onClose={() => { setCreatingTest(false); setEditingTest(null); }}
+        />
+      )}
+
+      {deletingTest && (
+        <ConfirmDialog
+          title="Delete test case"
+          message={`Delete "${deletingTest.title}" and its run history? This cannot be undone.`}
+          confirmLabel="Delete"
+          danger
+          onConfirm={() => deleteTestMutation.mutate(deletingTest.id)}
+          onCancel={() => setDeletingTest(null)}
         />
       )}
     </div>

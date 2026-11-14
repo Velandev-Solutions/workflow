@@ -28,6 +28,8 @@ const Profile = React.lazy(() => import('./pages/Profile'));
 const AdminPanel = React.lazy(() => import('./pages/AdminPanel'));
 const NotificationsPage = React.lazy(() => import('./pages/NotificationsPage'));
 const SearchPage = React.lazy(() => import('./pages/SearchPage'));
+const AiPlanner = React.lazy(() => import('./pages/AiPlanner'));
+const TestCases = React.lazy(() => import('./pages/TestCases'));
 
 function LoadingScreen() {
   return (
@@ -111,6 +113,8 @@ export default function App() {
             <Route path="/projects/:id/board" element={<ProjectRoute><KanbanBoard /></ProjectRoute>} />
             <Route path="/projects/:id/backlog" element={<ProjectRoute><Backlog /></ProjectRoute>} />
             <Route path="/projects/:id/issues/:issueId" element={<ProjectRoute><IssueDetail /></ProjectRoute>} />
+            <Route path="/projects/:id/planner" element={<ProjectRoute><AiPlanner /></ProjectRoute>} />
+            <Route path="/projects/:id/test-cases" element={<ProjectRoute><TestCases /></ProjectRoute>} />
             <Route path="/projects/:id/reports" element={<ProjectRoute><Reports /></ProjectRoute>} />
             <Route path="/projects/:id/team" element={<ProjectRoute><Team /></ProjectRoute>} />
             <Route path="/projects/:id/settings" element={<ProjectRoute><ProjectSettings /></ProjectRoute>} />

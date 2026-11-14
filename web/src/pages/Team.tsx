@@ -7,6 +7,7 @@ import { usePermissions } from '../hooks/usePermissions';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
+import { SKILL_OPTIONS } from '../components/planner/types';
 import { UserPlus, Shield, Trash2, Crown, Send, Search, X } from 'lucide-react';
 
 const PROJECT_ROLES = ['manager', 'member', 'viewer'];
@@ -93,6 +94,14 @@ export default function Team() {
       toast('success', 'Role updated');
     },
     onError: () => toast('error', 'Failed to update role')
+  });
+
+  // Skills + sprint capacity: used by the AI planner to route work
+  const profileMutation = useMutation({
+    mutationFn: ({ userId, ...body }: { userId: string; skills?: string[]; capacityPoints?: number }) =>
+      api.put(`/projects/${projectId}/members/${userId}/profile`, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['project-members', projectId] }),
+    onError: (err: any) => toast('error', err.response?.data?.error?.message || 'Failed to update member')
   });
 
   const removeMutation = useMutation({
@@ -261,7 +270,57 @@ export default function Team() {
                         {roleBadge(role)}
                       </div>
                       <p className="text-xs text-gray-400 truncate">{u.email}</p>
+                      {role !== 'viewer' && (
+                        <div className="flex items-center gap-1 flex-wrap mt-1.5">
+                          {SKILL_OPTIONS.map(skill => {
+                            const has = (m.skills || []).includes(skill);
+                            if (!canManage && !has) return null;
+                            return (
+                              <button
+                                key={skill}
+                                type="button"
+                                disabled={!canManage || profileMutation.isPending}
+                                onClick={() => profileMutation.mutate({
+                                  userId,
+                                  skills: has ? m.skills.filter((s: string) => s !== skill) : [...(m.skills || []), skill]
+                                })}
+                                aria-pressed={has}
+                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
+                                  has
+                                    ? 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300'
+                                    : 'border-gray-200 dark:border-gray-600 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200'
+                                } ${canManage ? '' : 'cursor-default'}`}
+                              >
+                                {skill}
+                              </button>
+                            );
+                          })}
+                          {canManage && (m.skills || []).length === 0 && (
+                            <span className="text-[10px] text-gray-400">Tag skills so the AI planner can assign work</span>
+                          )}
+                        </div>
+                      )}
                     </div>
+                    {role !== 'viewer' && (
+                      <label className="flex flex-col items-end text-[10px] text-gray-400" title="Story points this person can take per sprint">
+                        Pts/sprint
+                        <input
+                          type="number"
+                          min={0}
+                          max={200}
+                          defaultValue={m.capacityPoints ?? 20}
+                          key={`${userId}-${m.capacityPoints}`}
+                          disabled={!canManage}
+                          onBlur={e => {
+                            const v = Number(e.target.value);
+                            if (Number.isInteger(v) && v >= 0 && v <= 200 && v !== m.capacityPoints) {
+                              profileMutation.mutate({ userId, capacityPoints: v });
+                            }
+                          }}
+                          className="w-14 text-xs text-right border border-gray-200 dark:border-gray-600 rounded-lg px-1.5 py-1 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 disabled:opacity-60"
+                        />
+                      </label>
+                    )}
                     <div className="flex items-center gap-2">
                       <select
                         value={role}

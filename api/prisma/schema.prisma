@@ -38,6 +38,10 @@ model User {
   auditLogs         AuditLog[]
   sentInvites       Invitation[]    @relation("sentInvites")
   verificationTokens VerificationToken[]
+  projectBriefs     ProjectBrief[]
+  planRuns          PlanRun[]
+  testCases         TestCase[]
+  testExecutions    TestExecution[]
 }
 
 model Organization {
@@ -94,6 +98,9 @@ model Project {
   labels       Label[]
   sprints      Sprint[]
   issues       Issue[]
+  brief        ProjectBrief?
+  planRuns     PlanRun[]
+  testCases    TestCase[]
 
   @@unique([orgId, key])
 }
@@ -103,6 +110,11 @@ model ProjectMember {
   projectId   String
   userId      String
   role        String    @default("member") // owner, manager, member, viewer
+  // JSON array of skill tags (frontend, backend, fullstack, design, qa, devops, mobile, data).
+  // Used by the AI planner to route work to the right people.
+  skills      String    @default("[]")
+  // Story points this member can absorb per sprint.
+  capacityPoints Int    @default(20)
   joinedAt    DateTime  @default(now())
 
   project     Project   @relation(fields: [projectId], references: [id])
@@ -192,6 +204,7 @@ model Issue {
   attachments    IssueAttachment[]
   history        IssueHistory[]
   timeLogs       TimeLog[]
+  testCases      TestCase[]
 
   @@unique([projectId, issueNumber])
 }
@@ -344,4 +357,103 @@ model VerificationToken {
   createdAt DateTime @default(now())
 
   user      User     @relation(fields: [userId], references: [id])
+}
+
+// ─── AI planning ────────────────────────────────────────────────────────────
+
+/// What a manager tells Claude about a project: where the code lives, what to build,
+/// and what the design looks like. One brief per project; each "generate" makes a PlanRun.
+model ProjectBrief {
+  id               String   @id @default(uuid())
+  projectId        String   @unique
+  repoUrl          String?
+  prompt           String   // the goal / what needs to be built
+  workDescription  String?  // extra detail: scope, constraints, deadlines, tech preferences
+  sprintLengthDays Int      @default(14)
+  maxSprints       Int      @default(4)
+  createdBy        String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project     Project            @relation(fields: [projectId], references: [id])
+  creator     User               @relation(fields: [createdBy], references: [id])
+  screenshots BriefScreenshot[]
+  plans       PlanRun[]
+}
+
+model BriefScreenshot {
+  id         String   @id @default(uuid())
+  briefId    String
+  filename   String   // original name, for display only
+  storedName String   // random name on disk — never derived from user input
+  mimeType   String
+  size       Int
+  caption    String?
+  createdAt  DateTime @default(now())
+
+  brief ProjectBrief @relation(fields: [briefId], references: [id], onDelete: Cascade)
+}
+
+/// One Claude generation. The plan is a draft until a manager applies it.
+model PlanRun {
+  id           String    @id @default(uuid())
+  projectId    String
+  briefId      String
+  status       String    @default("generating") // generating, ready, applied, failed, discarded
+  model        String
+  plan         String?   // validated plan JSON
+  warnings     String    @default("[]") // JSON string[] — assignment + validation warnings
+  repoSummary  String?   // what we read from the repo (paths only), for transparency
+  error        String?
+  inputTokens  Int?
+  outputTokens Int?
+  createdBy    String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  appliedAt    DateTime?
+
+  project Project      @relation(fields: [projectId], references: [id])
+  brief   ProjectBrief @relation(fields: [briefId], references: [id])
+  creator User         @relation(fields: [createdBy], references: [id])
+}
+
+// ─── Test case management ───────────────────────────────────────────────────
+
+model TestCase {
+  id             String   @id @default(uuid())
+  projectId      String
+  issueId        String?
+  title          String
+  type           String   @default("functional") // functional, negative, edge, ui, security, performance, accessibility, regression
+  priority       String   @default("medium")     // critical, high, medium, low
+  preconditions  String?
+  steps          String   @default("[]")          // JSON: [{ action, expected }]
+  expectedResult String
+  status         String   @default("not_run")     // not_run, passed, failed, blocked
+  source         String   @default("manual")      // manual, ai
+  lastRunAt      DateTime?
+  lastRunBy      String?
+  createdBy      String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project    Project         @relation(fields: [projectId], references: [id])
+  issue      Issue?          @relation(fields: [issueId], references: [id])
+  creator    User            @relation(fields: [createdBy], references: [id])
+  executions TestExecution[]
+
+  @@index([projectId, status])
+  @@index([issueId])
+}
+
+model TestExecution {
+  id         String   @id @default(uuid())
+  testCaseId String
+  status     String   // passed, failed, blocked
+  notes      String?
+  executedBy String
+  createdAt  DateTime @default(now())
+
+  testCase TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+  executor User     @relation(fields: [executedBy], references: [id])
 }

@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import path from 'path';
 dotenv.config();
 
 export const config = {
@@ -16,6 +17,19 @@ export const config = {
   },
   inviteTtlHours: parseInt(process.env.INVITE_TTL_HOURS || '168', 10),
   resetTtlMinutes: parseInt(process.env.RESET_TTL_MINUTES || '60', 10),
+
+  // ── AI planner ──
+  anthropic: {
+    apiKey: process.env.ANTHROPIC_API_KEY || '',
+    model: process.env.ANTHROPIC_MODEL || 'claude-opus-5-5',
+    maxTokens: parseInt(process.env.ANTHROPIC_MAX_TOKENS || '48000', 10),
+    effort: (process.env.ANTHROPIC_EFFORT || 'high') as 'low' | 'medium' | 'high' | 'xhigh' | 'max',
+    // Retry a refused request on a fallback model inside the same API call
+    useFallbacks: process.env.ANTHROPIC_FALLBACKS !== 'off',
+  },
+  // Optional: lets the planner read private repos. Public repos work without it.
+  githubToken: process.env.GITHUB_TOKEN || '',
+  uploadDir: process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads'),
 };
 
 // Never allow fallback secrets in production

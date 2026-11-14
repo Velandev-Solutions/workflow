@@ -86,6 +86,22 @@ export const sprintAccess = (minRole: string = 'viewer') => {
   };
 };
 
+/** Guard for routes where :id is a TEST CASE ID (loads test case → projectId) */
+export const testCaseAccess = (minRole: string = 'viewer') => {
+  return async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+      const testCase = await prisma.testCase.findUnique({ where: { id: req.params.id }, select: { projectId: true } });
+      if (!testCase) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Test case not found' } });
+      const role = await resolveProjectRole(req.user.id, testCase.projectId);
+      if (!role || !hasMinRole(role, minRole)) return forbidden(res);
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+};
+
 /** Guard for routes where projectId is in the REQUEST BODY (e.g. issue create) */
 export const projectBodyAccess = (minRole: string = 'member') => {
   return async (req: AuthRequest, res: Response, next: NextFunction) => {

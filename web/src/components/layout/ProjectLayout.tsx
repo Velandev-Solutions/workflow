@@ -3,7 +3,8 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { useSocketStore } from '../../store/socketStore';
-import { LayoutGrid, AlignLeft, BarChart2, Users, Settings } from 'lucide-react';
+import { usePermissions } from '../../hooks/usePermissions';
+import { LayoutGrid, AlignLeft, BarChart2, Users, Settings, Sparkles, ClipboardCheck } from 'lucide-react';
 
 interface ProjectLayoutProps {
   children: ReactNode;
@@ -30,9 +31,14 @@ export default function ProjectLayout({ children }: ProjectLayoutProps) {
     staleTime: 60_000
   });
 
+  const { canManageProject } = usePermissions({ projectId });
+
   const navItems = [
     { path: `/projects/${projectId}/board`, label: 'Board', icon: LayoutGrid },
     { path: `/projects/${projectId}/backlog`, label: 'Backlog', icon: AlignLeft },
+    { path: `/projects/${projectId}/test-cases`, label: 'Test Cases', icon: ClipboardCheck },
+    // Planning drafts are manager-only, so only managers see the entry
+    ...(canManageProject ? [{ path: `/projects/${projectId}/planner`, label: 'AI Planner', icon: Sparkles }] : []),
     { path: `/projects/${projectId}/reports`, label: 'Reports', icon: BarChart2 },
     { path: `/projects/${projectId}/team`, label: 'Team', icon: Users },
     { path: `/projects/${projectId}/settings`, label: 'Settings', icon: Settings },

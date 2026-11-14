@@ -19,6 +19,8 @@ import reportsRoutes from './routes/reports.routes';
 import searchRoutes from './routes/search.routes';
 import usersRoutes from './routes/users.routes';
 import invitationsRoutes from './routes/invitations.routes';
+import plannerRoutes from './routes/planner.routes';
+import { projectTestCaseRoutes, testCaseRoutes } from './routes/testcases.routes';
 import { errorHandler } from './middleware/errorHandler';
 
 const app = express();
@@ -73,6 +75,9 @@ app.get('/api/v1/health', (req, res) => {
 });
 
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/projects/:id/planner', plannerRoutes);
+app.use('/api/v1/projects/:id/test-cases', projectTestCaseRoutes);
+app.use('/api/v1/test-cases', testCaseRoutes);
 app.use('/api/v1/projects', projectsRoutes);
 app.use('/api/v1/issues', issuesRoutes);
 app.use('/api/v1/sprints', sprintsRoutes);

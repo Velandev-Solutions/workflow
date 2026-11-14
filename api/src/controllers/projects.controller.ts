@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../server';
 import { AuthRequest } from '../middleware/authenticate';
+import { SKILLS, normalizeSkills, parseSkills } from '../planner/schema';
 
 export class ProjectsController {
   static async list(req: AuthRequest, res: Response) {
@@ -112,7 +113,46 @@ export class ProjectsController {
         include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } },
         orderBy: { joinedAt: 'asc' }
       });
-      res.json({ data: members });
+      // skills is stored as a JSON string; expose it as a real array
+      res.json({ data: members.map(m => ({ ...m, skills: parseSkills(m.skills) })) });
+    } catch (err: any) {
+      res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
+    }
+  }
+
+  /** Skills and sprint capacity — what the AI planner uses to assign work. */
+  static async updateMemberProfile(req: AuthRequest, res: Response) {
+    try {
+      const { skills, capacityPoints } = req.body ?? {};
+      const data: { skills?: string; capacityPoints?: number } = {};
+
+      if (skills !== undefined) {
+        if (!Array.isArray(skills)) {
+          return res.status(400).json({ error: { code: 'INVALID_SKILLS', message: 'skills must be an array' } });
+        }
+        const clean = normalizeSkills(skills);
+        if (clean.length !== new Set(skills).size) {
+          return res.status(400).json({ error: { code: 'INVALID_SKILLS', message: `Skills must be from: ${SKILLS.join(', ')}` } });
+        }
+        data.skills = JSON.stringify(clean);
+      }
+      if (capacityPoints !== undefined) {
+        if (!Number.isInteger(capacityPoints) || capacityPoints < 0 || capacityPoints > 200) {
+          return res.status(400).json({ error: { code: 'INVALID_CAPACITY', message: 'capacityPoints must be a whole number from 0 to 200' } });
+        }
+        data.capacityPoints = capacityPoints;
+      }
+
+      const target = await prisma.projectMember.findUnique({
+        where: { projectId_userId: { projectId: req.params.id, userId: req.params.userId } }
+      });
+      if (!target) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Member not found' } });
+
+      const member = await prisma.projectMember.update({
+        where: { projectId_userId: { projectId: req.params.id, userId: req.params.userId } },
+        data
+      });
+      res.json({ data: { ...member, skills: parseSkills(member.skills) } });
     } catch (err: any) {
       res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
     }

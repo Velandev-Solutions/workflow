@@ -66,6 +66,17 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       queryClient.invalidateQueries({ queryKey: ['issue', comment.issueId] });
     });
 
+    // AI planner: a generation finished/failed, or a plan was applied and created lots of work
+    socket.on('plan:updated', () => {
+      queryClient.invalidateQueries({ queryKey: ['planner-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['planner-run'] });
+    });
+    socket.on('plan:applied', () => {
+      for (const key of ['board', 'backlog-issues', 'sprints', 'test-cases', 'test-summary', 'planner-runs', 'planner-run']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    });
+
     set({ socket });
   },
   disconnect: () => {

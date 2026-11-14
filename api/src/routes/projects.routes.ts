@@ -19,6 +19,7 @@ router.delete('/:id', projectAccess('owner'), ProjectsController.delete);
 router.get('/:id/members', projectAccess('viewer'), ProjectsController.getMembers);
 router.post('/:id/members', projectAccess('manager'), ProjectsController.addMember);
 router.put('/:id/members/:userId', projectAccess('manager'), ProjectsController.updateMemberRole);
+router.put('/:id/members/:userId/profile', projectAccess('manager'), ProjectsController.updateMemberProfile);
 router.delete('/:id/members/:userId', projectAccess('manager'), ProjectsController.removeMember);
 
 // Statuses
