@@ -6,6 +6,9 @@ import { IssueModal } from '../components/IssueModal';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { api } from '../api/client';
 import { usePermissions } from '../hooks/usePermissions';
+import { useAuthStore } from '../store/authStore';
+import { isOwnTask } from '../roles';
+import { apiError } from '../components/planner/types';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { toast } from '../components/Toast';
@@ -21,7 +24,8 @@ export default function KanbanBoard() {
   const [filterPriority, setFilterPriority] = useState('');
   const [filterType, setFilterType] = useState('');
   const [selectedSprintId, setSelectedSprintId] = useState('active');
-  const { canCreate, canEdit } = usePermissions({ projectId });
+  const { canCreate, canEdit, canManageProject } = usePermissions({ projectId });
+  const me = useAuthStore(s => s.user);
 
   const buildQuery = () => {
     const params = new URLSearchParams();
@@ -60,8 +64,8 @@ export default function KanbanBoard() {
   const statusMutation = useMutation({
     mutationFn: ({ issueId, statusId }: { issueId: string; statusId: string }) =>
       api.patch(`/issues/${issueId}/status`, { statusId }),
-    onError: () => {
-      toast('error', 'Failed to move issue');
+    onError: (e: unknown) => {
+      toast('error', apiError(e, 'Failed to move the task'));
       qc.invalidateQueries({ queryKey: boardQueryKey });
     }
   });
@@ -175,7 +179,7 @@ export default function KanbanBoard() {
               onClick={() => setShowIssueModal(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
             >
-              <Plus size={14} /> Create Issue
+              <Plus size={14} /> Create task
             </button>
           </div>
         )}
@@ -198,7 +202,7 @@ export default function KanbanBoard() {
                     key={col.id}
                     column={col}
                     onAddIssue={canCreate ? () => setShowIssueModal(true) : undefined}
-                    dragDisabled={!canEdit}
+                    canDrag={issue => canManageProject || (canEdit && isOwnTask(issue, me?.id))}
                   />
                 ))}
                 {columns.length === 0 && (
@@ -218,7 +222,7 @@ export default function KanbanBoard() {
           onClose={() => setShowIssueModal(false)}
           onCreated={() => {
             qc.invalidateQueries({ queryKey: ['board', projectId] });
-            toast('success', 'Issue created');
+            toast('success', 'Created');
           }}
         />
       )}

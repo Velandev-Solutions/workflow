@@ -11,7 +11,7 @@ const CHART_COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#E
 
 export default function Reports() {
   const { id: projectId } = useParams<{ id: string }>();
-  const [activeTab, setActiveTab] = useState<'summary' | 'burndown' | 'velocity'>('summary');
+  const [activeTab, setActiveTab] = useState<'summary' | 'burndown' | 'velocity' | 'daily'>('summary');
 
   const { data: summaryData, isLoading: summaryLoading } = useQuery({
     queryKey: ['reports-summary', projectId],
@@ -31,6 +31,12 @@ export default function Reports() {
     enabled: !!projectId && activeTab === 'velocity'
   });
 
+  const { data: dailyReport, isLoading: dailyLoading } = useQuery({
+    queryKey: ['reports-daily'],
+    queryFn: () => api.get('/daily/reports').then(r => r.data.data),
+    enabled: activeTab === 'daily'
+  });
+
   const summary = summaryData || {};
   const statusData: any[] = summary.byStatus || [];
   const priorityData: any[] = summary.byPriority || [];
@@ -38,7 +44,7 @@ export default function Reports() {
   const burndown: any[] = burndownData?.burndown || [];
   const velocity: any[] = velocityData?.velocity || [];
 
-  const tabs = ['summary', 'burndown', 'velocity'] as const;
+  const tabs = ['summary', 'burndown', 'velocity', 'daily'] as const;
 
   const Card = ({ children, title }: { children: React.ReactNode; title: string }) => (
     <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
@@ -201,6 +207,71 @@ export default function Reports() {
               </div>
             )}
           </Card>
+        )}
+        {/* Daily execution tab */}
+        {activeTab === 'daily' && (
+          <div className="space-y-6">
+            {dailyLoading ? (
+              <div className="h-64 animate-pulse bg-gray-100 dark:bg-gray-700 rounded-xl" />
+            ) : dailyReport ? (
+              <>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  {[
+                    { label: 'Planned Tasks (7d)', value: dailyReport.totals?.plannedTasks ?? 0, color: 'text-blue-600' },
+                    { label: 'Completion Rate', value: `${dailyReport.totals?.completionRate ?? 0}%`, color: 'text-emerald-600' },
+                    { label: 'Planned / Logged hrs', value: `${dailyReport.totals?.plannedHours ?? 0}/${dailyReport.totals?.loggedHours ?? 0}h`, color: 'text-purple-600' },
+                    { label: 'Carry-Overs', value: dailyReport.totals?.carryOvers ?? 0, color: 'text-amber-600' },
+                  ].map(s => (
+                    <div key={s.label} className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
+                      <div className={`text-2xl font-bold mb-1 ${s.color}`}>{s.value}</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400">{s.label}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <Card title="Daily Planned vs Logged Hours (Last 7 Days)">
+                  <ResponsiveContainer width="100%" height={280}>
+                    <BarChart data={dailyReport.byDay || []}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <XAxis dataKey="date" fontSize={11} />
+                      <YAxis fontSize={11} />
+                      <Tooltip />
+                      <Legend />
+                      <Bar dataKey="plannedHours" fill="#3B82F6" radius={[4, 4, 0, 0]} name="Planned Hours" />
+                      <Bar dataKey="loggedHours" fill="#10B981" radius={[4, 4, 0, 0]} name="Logged Hours" />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </Card>
+
+                <Card title="Team Workload & Completion (Last 7 Days)">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="text-left text-gray-400 border-b border-gray-100 dark:border-gray-700">
+                        <tr>
+                          <th className="pb-2 pr-4">Member</th>
+                          <th className="pb-2 pr-4">Tasks Done</th>
+                          <th className="pb-2 pr-4">Completion %</th>
+                          <th className="pb-2 pr-4">Planned / Logged</th>
+                          <th className="pb-2">Carry-Overs</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+                        {(dailyReport.byMember || []).map((m: any) => (
+                          <tr key={m.userId}>
+                            <td className="py-2 pr-4 font-medium text-gray-900 dark:text-white">{m.name}</td>
+                            <td className="py-2 pr-4 text-gray-600 dark:text-gray-300">{m.completedTasks} / {m.plannedTasks}</td>
+                            <td className="py-2 pr-4 text-gray-600 dark:text-gray-300">{m.completionRate}%</td>
+                            <td className="py-2 pr-4 text-gray-600 dark:text-gray-300">{m.plannedHours}h / {m.loggedHours}h</td>
+                            <td className="py-2 text-amber-600">{m.carryOvers}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              </>
+            ) : null}
+          </div>
         )}
       </div>
     </div>

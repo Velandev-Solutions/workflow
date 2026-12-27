@@ -99,9 +99,8 @@ describe('applyPlan', () => {
     expect(t1.reporterId).toBe(w.owner);
     expect(t1.storyPoints).toBe(3);
 
-    // description carries acceptance criteria as a checklist
-    expect(t1.description).toContain('## Acceptance criteria');
-    expect(t1.description).toContain('- [ ] User can sign in with email and password');
+    // acceptance criteria become the task's checklist
+    expect(JSON.parse(t1.acceptanceCriteria)).toEqual([{ text: 'User can sign in with email and password', done: false }]);
 
     // counter advanced so the next manually created issue gets #4
     const project = await db.project.findUniqueOrThrow({ where: { id: w.projectId } });

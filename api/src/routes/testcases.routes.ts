@@ -13,7 +13,7 @@ projectTestCaseRoutes.post('/', projectAccess('member'), TestCasesController.cre
 /** Mounted at /api/v1/test-cases */
 export const testCaseRoutes = Router();
 testCaseRoutes.use(authenticate);
-testCaseRoutes.put('/:id', testCaseAccess('member'), TestCasesController.update);
+testCaseRoutes.put('/:id', testCaseAccess('member', true), TestCasesController.update);
 testCaseRoutes.delete('/:id', testCaseAccess('manager'), TestCasesController.remove);
 testCaseRoutes.get('/:id/executions', testCaseAccess('viewer'), TestCasesController.executions);
 testCaseRoutes.post('/:id/executions', testCaseAccess('member'), TestCasesController.execute);

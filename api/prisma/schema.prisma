@@ -42,6 +42,9 @@ model User {
   planRuns          PlanRun[]
   testCases         TestCase[]
   testExecutions    TestExecution[]
+  availability       MemberAvailability[]
+  standupLogs        DailyStandupLog[]
+  apiTokens          ApiToken[]
 }
 
 model Organization {
@@ -58,6 +61,11 @@ model Organization {
   projects    Project[]
   auditLogs   AuditLog[]
   invitations Invitation[]
+  memberAvailability MemberAvailability[]
+  dailyPlans         DailyPlan[]
+  dailyStandupLogs   DailyStandupLog[]
+  apiTokens          ApiToken[]
+  recurringTemplates RecurringTaskTemplate[]
 }
 
 model OrgMember {
@@ -65,6 +73,11 @@ model OrgMember {
   orgId       String
   userId      String
   role        String       @default("member") // owner, admin, member
+  department         String?
+  jobTitle           String?
+  // Org-wide default skill tags & daily assignable hours for daily dispatch
+  skills             String   @default("[]")
+  dailyCapacityHours Float    @default(8)
   joinedAt    DateTime     @default(now())
 
   org         Organization @relation(fields: [orgId], references: [id])
@@ -101,6 +114,7 @@ model Project {
   brief        ProjectBrief?
   planRuns     PlanRun[]
   testCases    TestCase[]
+  recurringTemplates RecurringTaskTemplate[]
 
   @@unique([orgId, key])
 }
@@ -184,6 +198,23 @@ model Issue {
   dueDate        DateTime?
   estimatedHours Float?
   loggedHours    Float     @default(0)
+  scheduledDate          String? // "YYYY-MM-DD" in org timezone for daily assignment
+  requiredSkill          String? // frontend, backend, fullstack, design, qa, devops, mobile, data, other
+  assignmentSource       String    @default("manual") // manual, auto, builtin_ai, remote_ai, recurring
+  referenceScreenshotIds String    @default("[]") // JSON array of BriefScreenshot IDs
+  blockedReason          String?
+  // What the person doing the task needs (see src/schemas/taskDetails.ts)
+  userStory              String?
+  acceptanceCriteria     String    @default("[]") // JSON: [{ text, done }]
+  uiScreenUrl            String?
+  prompt                 String?
+  endpoints              String    @default("[]") // JSON: [{ method, path, description, request, response }]
+  instructions           String?
+  repoUrl                String? // take the code from here; falls back to the project brief's repo
+  pushRepoUrl            String? // push the finished work here; same repo when empty
+  backendReadyAt         DateTime? // backend team confirmed the endpoints and test cases
+  suggestedAssigneeId    String? // Claude's suggestion, waiting for the MD or manager to approve
+  carryOverCount         Int       @default(0)
   startedAt      DateTime?
   completedAt    DateTime?
   createdAt      DateTime  @default(now())
@@ -207,6 +238,8 @@ model Issue {
   testCases      TestCase[]
 
   @@unique([projectId, issueNumber])
+  @@index([scheduledDate, assigneeId])
+  @@index([projectId, scheduledDate])
 }
 
 model IssueLabel {
@@ -369,6 +402,9 @@ model ProjectBrief {
   repoUrl          String?
   prompt           String   // the goal / what needs to be built
   workDescription  String?  // extra detail: scope, constraints, deadlines, tech preferences
+  functionality    String? // structured feature list / functional spec
+  referenceUiUrls  String   @default("[]") // JSON array of { label, url, notes? }
+  planningMode     String   @default("sprint") // sprint, daily, both
   sprintLengthDays Int      @default(14)
   maxSprints       Int      @default(4)
   createdBy        String
@@ -401,6 +437,9 @@ model PlanRun {
   briefId      String
   status       String    @default("generating") // generating, ready, applied, failed, discarded
   model        String
+  source       String    @default("builtin_claude") // builtin_claude, remote_ai, json_import
+  sourceLabel  String? // e.g. "Claude Desktop MCP", token name
+  apiTokenId   String?
   plan         String?   // validated plan JSON
   warnings     String    @default("[]") // JSON string[] — assignment + validation warnings
   repoSummary  String?   // what we read from the repo (paths only), for transparency
@@ -456,4 +495,105 @@ model TestExecution {
 
   testCase TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
   executor User     @relation(fields: [executedBy], references: [id])
+}
+
+// ─── Daily workforce & remote AI bridge ─────────────────────────────────────
+
+/// Daily availability per employee ("YYYY-MM-DD" in org timezone avoids UTC drift).
+model MemberAvailability {
+  id             String   @id @default(uuid())
+  orgId          String
+  userId         String
+  date           String
+  status         String   @default("available") // available, wfh, half_day, leave
+  availableHours Float    @default(8)
+  note           String?
+  updatedBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  org  Organization @relation(fields: [orgId], references: [id])
+  user User         @relation(fields: [userId], references: [id])
+
+  @@unique([orgId, userId, date])
+  @@index([orgId, date])
+}
+
+/// Dispatch status snapshot per day across the IT organization.
+model DailyPlan {
+  id          String    @id @default(uuid())
+  orgId       String
+  date        String
+  status      String    @default("draft") // draft, published, closed
+  summaryJson String    @default("{}")
+  warnings    String    @default("[]")
+  publishedBy String?
+  publishedAt DateTime?
+  closedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  org Organization @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, date])
+}
+
+/// Lightweight morning/EOD standup note per team member.
+model DailyStandupLog {
+  id          String   @id @default(uuid())
+  orgId       String
+  userId      String
+  date        String
+  doneNote    String?
+  nextNote    String?
+  blockerNote String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  org  Organization @relation(fields: [orgId], references: [id])
+  user User         @relation(fields: [userId], references: [id])
+
+  @@unique([orgId, userId, date])
+}
+
+/// Scoped bearer tokens letting admins/managers connect remote AI tools safely.
+model ApiToken {
+  id         String    @id @default(uuid())
+  orgId      String
+  userId     String
+  name       String
+  prefix     String // display prefix only, e.g. "fd_live_a1b2"
+  tokenHash  String    @unique // SHA-256 of raw token
+  scopes     String    @default("[]") // JSON array of scopes
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  org  Organization @relation(fields: [orgId], references: [id])
+  user User         @relation(fields: [userId], references: [id])
+
+  @@index([orgId, userId])
+}
+
+/// Recurring daily IT ops tasks (backups, health checks, deploy checks, triage).
+model RecurringTaskTemplate {
+  id             String   @id @default(uuid())
+  orgId          String
+  projectId      String
+  title          String
+  description    String?
+  type           String   @default("task")
+  priority       String   @default("medium")
+  requiredSkill  String?
+  estimatedHours Float    @default(1)
+  recurrence     String // daily, weekdays, weekly:MON,WED,FRI
+  defaultUserId  String?
+  isActive       Boolean  @default(true)
+  createdBy      String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  org     Organization @relation(fields: [orgId], references: [id])
+  project Project      @relation(fields: [projectId], references: [id])
 }

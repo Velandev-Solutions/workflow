@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { ORG_ROLE_LABEL } from '../roles';
 import { api } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import { Eye, EyeOff, CheckCircle2, XCircle, Loader2, Users } from 'lucide-react';
@@ -87,7 +88,7 @@ export default function AcceptInvite() {
             </div>
             <h2 className="text-xl font-bold text-gray-900 dark:text-white">You're invited!</h2>
             <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">
-              Join <strong className="text-gray-800 dark:text-gray-200">{info.orgName}</strong> as a <strong className="capitalize text-gray-800 dark:text-gray-200">{info.role}</strong>.
+              Join <strong className="text-gray-800 dark:text-gray-200">{info.orgName}</strong> as a <strong className="text-gray-800 dark:text-gray-200">{ORG_ROLE_LABEL[info.role] ?? info.role}</strong>.
             </p>
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">{info.email}</p>
           </div>

@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { usePermissions } from '../hooks/usePermissions';
 import { api } from '../api/client';
+import { ORG_ROLE_LABEL, runsProjects } from '../roles';
 import { PriorityBadge } from '../components/PriorityBadge';
 import { StatusBadge } from '../components/StatusBadge';
-import { FolderKanban, CheckCircle2, Clock, AlertTriangle, Plus, ArrowRight, Shield, Crown, Users } from 'lucide-react';
+import { FolderKanban, CheckCircle2, Clock, AlertTriangle, Plus, ArrowRight, Shield, Crown, Users, CalendarCheck, Bot } from 'lucide-react';
 
 export default function Dashboard() {
   const user = useAuthStore(s => s.user) as any;
@@ -21,6 +22,11 @@ export default function Dashboard() {
     queryFn: () => api.get('/issues?assigneeId=me').then(r => r.data.data || [])
   });
 
+  const { data: myDayData } = useQuery({
+    queryKey: ['my-day-summary'],
+    queryFn: () => api.get('/daily/my-day').then(r => r.data.data),
+  });
+
   const { data: orgStatsData } = useQuery({
     queryKey: ['org-stats'],
     queryFn: () => api.get('/users/admin/stats').then(r => r.data.data),
@@ -30,6 +36,7 @@ export default function Dashboard() {
   const projects: any[] = projectsData || [];
   const myIssues: any[] = myIssuesData || [];
   const orgStats = orgStatsData || null;
+  const isManager = runsProjects(orgRole, projects);
 
   const stats = [
     {
@@ -82,9 +89,40 @@ export default function Dashboard() {
             'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
           }`}>
             {orgRole === 'owner' ? <Crown size={14} /> : orgRole === 'admin' ? <Shield size={14} /> : <Users size={14} />}
-            <span className="capitalize">{orgRole}</span>
+            <span>{isManager && !isOrgAdmin ? 'Project Manager' : ORG_ROLE_LABEL[orgRole]}</span>
           </div>
         </div>
+      </div>
+
+      {/* Daily Work Quick Strip */}
+      <div className="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Link to="/my-day" className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 border border-blue-200 dark:border-blue-800 rounded-xl p-4 flex items-center gap-4 hover:shadow-sm transition-shadow">
+          <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center flex-shrink-0">
+            <CalendarCheck size={18} className="text-white" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-blue-900 dark:text-blue-200">My Day — Today’s Assignments</p>
+            <p className="text-xs text-blue-700 dark:text-blue-300 mt-0.5">
+              {myDayData?.metrics
+                ? `${myDayData.metrics.doneCount}/${myDayData.metrics.totalCount} done · ${myDayData.metrics.assignedHours}/${myDayData.metrics.availableHours}h load · ${myDayData.availability?.status?.replace('_', ' ')}`
+                : 'View your assigned tasks, log hours, and post daily check-in'}
+            </p>
+          </div>
+          <ArrowRight size={15} className="text-blue-600 flex-shrink-0" />
+        </Link>
+
+        {isManager && <Link to="/ai-connect" className="bg-gradient-to-r from-purple-50 to-fuchsia-50 dark:from-purple-900/20 dark:to-fuchsia-900/20 border border-purple-200 dark:border-purple-800 rounded-xl p-4 flex items-center gap-4 hover:shadow-sm transition-shadow">
+          <div className="w-10 h-10 bg-purple-600 rounded-xl flex items-center justify-center flex-shrink-0">
+            <Bot size={18} className="text-white" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-purple-900 dark:text-purple-200">Daily Dispatch & Remote AI</p>
+            <p className="text-xs text-purple-700 dark:text-purple-300 mt-0.5">
+              Plan IT projects with reference UI, connect remote AI, and auto-assign daily work
+            </p>
+          </div>
+          <ArrowRight size={15} className="text-purple-600 flex-shrink-0" />
+        </Link>}
       </div>
 
       {/* Admin banner — shown only to owner/admin */}

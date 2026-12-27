@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HTTP_METHODS, taskDetailFields } from '../schemas/taskDetails';
 
 /**
  * The plan Claude produces. This file is the single contract between the model,
@@ -51,9 +52,17 @@ export const sprintSchema = z.object({
   goal: nonEmpty,
 });
 
+// Optional, so plans saved before these fields existed still open
+const { acceptanceCriteria: _own, ...planDetailFields } = taskDetailFields;
+
 export const planIssueSchema = z.object({
+  ...planDetailFields,
   ref: nonEmpty,
   epicRef: z.string().nullable(),
+  /** The user story this UI or backend task belongs to */
+  storyRef: z.string().nullish(),
+  /** 1-based design screenshot numbers this issue implements */
+  screenNumbers: z.array(z.number().int().positive()).max(16).optional(),
   sprintRef: z.string().nullable(),
   type: z.enum(ISSUE_TYPES),
   title: nonEmpty,
@@ -64,6 +73,8 @@ export const planIssueSchema = z.object({
   storyPoints: z.number().refine((n) => (STORY_POINT_VALUES as readonly number[]).includes(n), {
     message: `storyPoints must be one of ${STORY_POINT_VALUES.join(', ')}`,
   }),
+  estimatedHours: z.number().positive().max(80).optional(),
+  dayOffset: z.number().int().min(0).max(90).nullable().optional(),
   requiredRole: z.enum(REQUIRED_ROLES),
   dependsOn: z.array(z.string()),
   testCases: z.array(testCaseSchema).min(1).max(LIMITS.testCasesPerIssue),
@@ -105,14 +116,30 @@ export const PLAN_JSON_SCHEMA = obj({
     items: obj({
       ref: str,
       epicRef: nullableStr,
+      storyRef: nullableStr,
       sprintRef: nullableStr,
       type: { type: 'string', enum: [...ISSUE_TYPES] },
       title: str,
       description: str,
       acceptanceCriteria: strArray,
       designNotes: str,
+      userStory: str,
+      uiScreenUrl: str,
+      screenNumbers: { type: 'array', items: { type: 'integer' } },
+      prompt: str,
+      endpoints: {
+        type: 'array',
+        items: obj({
+          method: { type: 'string', enum: [...HTTP_METHODS] }, path: str, description: str, request: str, response: str,
+        }),
+      },
+      instructions: str,
+      repoUrl: str,
+      pushRepoUrl: str,
       priority: { type: 'string', enum: [...PRIORITIES] },
       storyPoints: { type: 'integer', enum: [...STORY_POINT_VALUES] },
+      estimatedHours: { type: 'number' },
+      dayOffset: { type: ['integer', 'null'] },
       requiredRole: { type: 'string', enum: [...REQUIRED_ROLES] },
       dependsOn: strArray,
       testCases: {
@@ -140,6 +167,11 @@ function formatZodIssues(error: z.ZodError): string[] {
   return error.issues.slice(0, 20).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`);
 }
 
+/** Stories whose work is done in their UI and backend tasks: they carry no points, hours or assignee of their own. */
+export function storyRefsWithTasks(issues: Array<Pick<PlanIssue, 'storyRef'>>): Set<string> {
+  return new Set(issues.map((i) => i.storyRef).filter((r): r is string => !!r));
+}
+
 /** Cross-reference checks that a JSON schema cannot express. */
 export function validatePlanSemantics(plan: Plan): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
@@ -165,6 +197,12 @@ export function validatePlanSemantics(plan: Plan): { errors: string[]; warnings:
   for (const issue of plan.issues) {
     if (issue.epicRef !== null && !epicRefs.has(issue.epicRef)) {
       errors.push(`Issue ${issue.ref}: unknown epicRef "${issue.epicRef}"`);
+    }
+    if (issue.storyRef) {
+      const story = byRef.get(issue.storyRef);
+      if (!story || story.type !== 'story' || story.storyRef || story === issue) {
+        errors.push(`Issue ${issue.ref}: storyRef "${issue.storyRef}" must be the ref of a top-level story`);
+      }
     }
     if (issue.sprintRef !== null && !sprintRefs.has(issue.sprintRef)) {
       errors.push(`Issue ${issue.ref}: unknown sprintRef "${issue.sprintRef}"`);
@@ -250,4 +288,27 @@ export function parseSkills(stored: string | null | undefined): string[] {
 
 export function normalizeSkills(input: unknown[]): string[] {
   return [...new Set(input.filter((s): s is string => typeof s === 'string' && SKILL_SET.has(s)))];
+}
+
+export interface ReferenceUiUrl {
+  label: string;
+  url: string;
+  notes?: string;
+}
+
+export function parseReferenceUiUrls(stored: string | null | undefined): ReferenceUiUrl[] {
+  try {
+    const v = JSON.parse(stored || '[]');
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((item): item is ReferenceUiUrl => !!item && typeof item.url === 'string' && typeof item.label === 'string')
+      .map((item) => ({
+        label: item.label.trim().slice(0, 120),
+        url: item.url.trim().slice(0, 500),
+        ...(typeof item.notes === 'string' && item.notes.trim() ? { notes: item.notes.trim().slice(0, 300) } : {}),
+      }))
+      .filter((item) => item.label && /^https?:\/\//i.test(item.url));
+  } catch {
+    return [];
+  }
 }

@@ -8,9 +8,8 @@ import { MemberAvatar } from '../components/MemberAvatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
 import { SKILL_OPTIONS } from '../components/planner/types';
+import { PROJECT_ROLE_LABEL, projectRoleOptions } from '../roles';
 import { UserPlus, Shield, Trash2, Crown, Send, Search, X } from 'lucide-react';
-
-const PROJECT_ROLES = ['manager', 'member', 'viewer'];
 
 function roleBadge(role: string) {
   if (role === 'owner') return <Crown size={13} className="text-amber-500" />;
@@ -45,6 +44,7 @@ export default function Team() {
     queryKey: ['org-members'],
     queryFn: () => api.get('/users').then(r => r.data.data || []),
   });
+  const mdIds = new Set((orgMembersData || []).filter((m: any) => m.orgRole === 'owner').map((m: any) => m.id));
   const orgMembers: any[] = (orgMembersData || []).filter((m: any) => !memberUserIds.has(m.id));
   const filteredOrg = emailInput.trim()
     ? orgMembers.filter((m: any) =>
@@ -186,11 +186,9 @@ export default function Team() {
               <select
                 value={inviteRole}
                 onChange={e => setInviteRole(e.target.value)}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 capitalize"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
               >
-                {PROJECT_ROLES.map(r => (
-                  <option key={r} value={r} className="capitalize">{r.charAt(0).toUpperCase() + r.slice(1)}</option>
-                ))}
+                {projectRoleOptions().map(r => <option key={r} value={r}>{PROJECT_ROLE_LABEL[r]}</option>)}
               </select>
               <button
                 onClick={handleAction}
@@ -322,16 +320,15 @@ export default function Team() {
                       </label>
                     )}
                     <div className="flex items-center gap-2">
-                      <select
+                      {mdIds.has(userId) ? <span className="text-xs font-medium text-amber-700 dark:text-amber-400 px-2">MD</span> : <select
+                        aria-label={`Role of ${u.name}`}
                         value={role}
                         onChange={e => updateRoleMutation.mutate({ userId, role: e.target.value })}
                         disabled={role === 'owner' || !canManage}
                         className="text-xs border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 disabled:opacity-50 capitalize focus:ring-1 focus:ring-blue-500"
                       >
-                        {['owner', ...PROJECT_ROLES].map(r => (
-                          <option key={r} value={r} className="capitalize">{r.charAt(0).toUpperCase() + r.slice(1)}</option>
-                        ))}
-                      </select>
+                        {projectRoleOptions(role).map(r => <option key={r} value={r}>{PROJECT_ROLE_LABEL[r]}</option>)}
+                      </select>}
                       {canManage && (
                         <button
                           onClick={() => setRemovingUserId(userId)}

@@ -7,14 +7,13 @@ import { Navigate } from 'react-router-dom';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
+import { ORG_ROLE_LABEL, orgRoleOptions } from '../roles';
 import { formatDistanceToNow } from 'date-fns';
 import {
   Shield, Users, FolderKanban, Activity, Crown,
   UserCheck, UserX, ChevronDown, AlertTriangle, RefreshCw,
   UserPlus, X, Copy, KeyRound, Check
 } from 'lucide-react';
-
-const ROLE_OPTIONS = ['owner', 'admin', 'member'];
 
 const ROLE_BADGES: Record<string, string> = {
   owner: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
@@ -176,7 +175,7 @@ export default function AdminPanel() {
               <p className="text-sm text-gray-500 dark:text-gray-400">
                 Organization management — logged in as <span className="font-medium">{currentUser?.name}</span>
                 <span className={`ml-2 text-xs px-1.5 py-0.5 rounded-full font-medium inline-flex items-center gap-1 ${ROLE_BADGES[currentUser?.orgRole]}`}>
-                  <Crown size={9} /> {currentUser?.orgRole}
+                  <Crown size={9} /> {ORG_ROLE_LABEL[currentUser?.orgRole ?? 'member']}
                 </span>
               </p>
             </div>
@@ -295,8 +294,8 @@ export default function AdminPanel() {
                             onChange={e => roleMutation.mutate({ userId: u.id, role: e.target.value })}
                             className={`text-xs border rounded-lg pl-2 pr-6 py-1.5 appearance-none font-medium focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed ${ROLE_BADGES[u.orgRole]} border-transparent`}
                           >
-                            {ROLE_OPTIONS.map(r => (
-                              <option key={r} value={r} className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white capitalize">{r.charAt(0).toUpperCase() + r.slice(1)}</option>
+                            {orgRoleOptions(u.orgRole).map(r => (
+                              <option key={r} value={r} className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white">{ORG_ROLE_LABEL[r]}</option>
                             ))}
                           </select>
                           <ChevronDown size={11} className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none opacity-60" />
@@ -376,66 +375,22 @@ export default function AdminPanel() {
           </div>
         )}
 
-        {/* Permissions legend */}
-        <div className="mt-6 bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800 rounded-xl p-4">
-          <div className="flex items-start gap-3">
-            <AlertTriangle size={16} className="text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">Role Permissions Reference</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-amber-700 dark:text-amber-400">
-                <div>
-                  <span className="font-semibold">Owner</span>
-                  <ul className="mt-0.5 space-y-0.5 list-disc list-inside">
-                    <li>Full access to everything</li>
-                    <li>Change member roles</li>
-                    <li>Deactivate members</li>
-                    <li>Manage all projects</li>
-                  </ul>
-                </div>
-                <div>
-                  <span className="font-semibold">Admin</span>
-                  <ul className="mt-0.5 space-y-0.5 list-disc list-inside">
-                    <li>All member permissions</li>
-                    <li>Change member roles</li>
-                    <li>Deactivate members</li>
-                    <li>View org stats</li>
-                  </ul>
-                </div>
-                <div>
-                  <span className="font-semibold">Member</span>
-                  <ul className="mt-0.5 space-y-0.5 list-disc list-inside">
-                    <li>Create / edit issues</li>
-                    <li>Join projects</li>
-                    <li>Comment on issues</li>
-                    <li>No admin panel access</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Project-level roles */}
-        <div className="mt-3 bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-xl p-4">
-          <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Project-Level Roles</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-gray-600 dark:text-gray-400">
+        {/* What each role can do */}
+        <section className="mt-6 bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-xl p-4">
+          <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">What each role can do</h3>
+          <dl className="grid sm:grid-cols-3 gap-4 text-xs text-gray-600 dark:text-gray-400">
             {[
-              { role: 'owner', perms: ['All permissions', 'Delete project', 'Manage sprints', 'Invite members'] },
-              { role: 'manager', perms: ['Create / delete issues', 'Manage statuses', 'Assign issues', 'Manage sprints'] },
-              { role: 'member', perms: ['Create / edit issues', 'Comment', 'Log time', 'View reports'] },
-              { role: 'viewer', perms: ['Read-only access', 'View board', 'Comment only', 'No issue creation'] }
-            ].map(({ role, perms }) => (
-              <div key={role}>
-                <span className={`inline-block text-xs px-2 py-0.5 rounded-full font-semibold mb-1.5 ${ROLE_BADGES[role] || 'bg-gray-100 text-gray-500'} capitalize`}>
-                  {role}
-                </span>
-                <ul className="space-y-0.5 list-disc list-inside">
-                  {perms.map(p => <li key={p}>{p}</li>)}
-                </ul>
+              ['MD', 'Sees every project. Assigns work to anyone, by hand or through Claude. Adds and removes people.'],
+              ['Project Manager', 'Runs their own projects: plans, assigns tasks, approves Claude\'s plans, closes stories. Can have tasks too. Set on the project\'s Team page.'],
+              ['Employee', 'Works on their own tasks: status, checklist, endpoints, test cases and time. Cannot change other people\'s tasks.'],
+            ].map(([name, text]) => (
+              <div key={name}>
+                <dt className="font-semibold text-gray-900 dark:text-white mb-0.5">{name}</dt>
+                <dd>{text}</dd>
               </div>
             ))}
-          </div>
-        </div>
+          </dl>
+        </section>
       </div>
 
       {/* Add User modal */}
@@ -479,14 +434,15 @@ export default function AdminPanel() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Organisation Role</label>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Role</label>
                 <select
                   value={newRole}
                   onChange={e => setNewRole(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm capitalize"
                 >
-                  {ROLE_OPTIONS.map(r => <option key={r} value={r} className="capitalize">{r}</option>)}
+                  {orgRoleOptions().map(r => <option key={r} value={r}>{ORG_ROLE_LABEL[r]}</option>)}
                 </select>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">To make someone a Project Manager, add them as an Employee, then choose Project Manager on that project's Team page.</p>
               </div>
 
               {/* Send invite toggle */}

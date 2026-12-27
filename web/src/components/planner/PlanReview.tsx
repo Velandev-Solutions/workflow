@@ -12,9 +12,13 @@ const card = 'bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:b
 const DAY = 86_400_000;
 
 function IssueRow({
-  issue, members, assigneeId, included, readOnly, onAssign, onToggle,
+  issue, storyTitle, hasTasks, members, assigneeId, included, readOnly, onAssign, onToggle,
 }: {
   issue: PlanIssue;
+  /** the user story this task belongs to */
+  storyTitle?: string;
+  /** a story whose work is in its UI and backend tasks */
+  hasTasks: boolean;
   members: MemberRow[];
   assigneeId: string | null;
   included: boolean;
@@ -36,7 +40,10 @@ function IssueRow({
         <div className="flex-1 min-w-0">
           <p className={`text-sm text-gray-900 dark:text-white truncate ${included ? '' : 'line-through'}`}>{issue.title}</p>
           <p className="text-xs text-gray-400 flex items-center gap-2">
-            <span>needs {issue.requiredRole}</span>
+            {storyTitle && <span className="truncate">Part of “{storyTitle}”</span>}
+            <span>{hasTasks ? 'done through its tasks' : `needs ${issue.requiredRole}`}</span>
+            {!hasTasks && issue.estimatedHours != null && <span>{issue.estimatedHours}h</span>}
+            {issue.dayOffset != null && <span>Day {issue.dayOffset + 1}</span>}
             {issue.dependsOn.length > 0 && (
               <span className="inline-flex items-center gap-0.5"><GitBranch size={10} /> after {issue.dependsOn.join(', ')}</span>
             )}
@@ -45,9 +52,9 @@ function IssueRow({
         </div>
         <PriorityBadge priority={issue.priority} showLabel={false} />
         <span className="text-xs font-semibold text-gray-600 dark:text-gray-300 w-10 text-center bg-gray-100 dark:bg-gray-700 rounded-full py-0.5" title="Story points">
-          {issue.storyPoints}
+          {hasTasks ? '–' : issue.storyPoints}
         </span>
-        <select
+        {hasTasks ? <span className="w-40" /> : <select
           value={assigneeId ?? ''}
           onChange={e => onAssign(e.target.value || null)}
           disabled={readOnly || !included}
@@ -56,12 +63,35 @@ function IssueRow({
         >
           <option value="">Unassigned</option>
           {members.map(m => <option key={m.userId} value={m.userId}>{m.user.name}</option>)}
-        </select>
+        </select>}
       </div>
 
       {open && (
         <div className="px-12 pb-4 space-y-3 text-sm">
           <p className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{issue.description}</p>
+          {([
+            ['User story', issue.userStory], ['UI screen', issue.uiScreenUrl], ['Prompt', issue.prompt], ['Instructions', issue.instructions],
+            ['Take the code from', issue.repoUrl], ['Push the work to', issue.pushRepoUrl],
+          ] as const).filter(([, v]) => v).map(([name, v]) => (
+            <div key={name}>
+              <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">{name}</h4>
+              <p className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words">{v}</p>
+            </div>
+          ))}
+          {!!issue.endpoints?.length && (
+            <div>
+              <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">Backend endpoints (draft)</h4>
+              <ul className="space-y-1 text-gray-700 dark:text-gray-300">
+                {issue.endpoints.map((e, i) => (
+                  <li key={i}>
+                    <code className="font-mono text-xs">{e.method} {e.path}</code> {e.description}
+                    {e.request && <pre className="text-xs whitespace-pre-wrap text-gray-500 dark:text-gray-400">Input: {e.request}</pre>}
+                    {e.response && <pre className="text-xs whitespace-pre-wrap text-gray-500 dark:text-gray-400">Output: {e.response}</pre>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div>
             <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">Acceptance criteria</h4>
             <ul className="list-disc list-inside space-y-0.5 text-gray-700 dark:text-gray-300">
@@ -112,11 +142,16 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
   const [assignments, setAssignments] = useState<Record<string, string | null>>(run.assignments);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [scheduleDaily, setScheduleDaily] = useState(true);
   const [confirmApply, setConfirmApply] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const included = useMemo(() => plan.issues.filter(i => !excluded.has(i.ref)), [plan, excluded]);
   const sprintsInUse = plan.sprints.filter(s => included.some(i => i.sprintRef === s.ref));
+  // Stories with their own UI and backend tasks carry no points or assignee
+  const storyRefs = new Set(plan.issues.map(i => i.storyRef).filter(Boolean));
+  const points = (i: PlanIssue) => (storyRefs.has(i.ref) ? 0 : i.storyPoints);
+  const rowProps = (i: PlanIssue) => ({ hasTasks: storyRefs.has(i.ref), storyTitle: plan.issues.find(s => s.ref === i.storyRef)?.title });
   const epicTitle = (ref: string | null) => plan.epics.find(e => e.ref === ref)?.title;
 
   // Points per member per sprint, against their capacity — the thing a manager actually checks
@@ -133,8 +168,8 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
     return m;
   }, [included, assignments]);
 
-  const unassigned = included.filter(i => !assignments[i.ref]).length;
-  const totalPoints = included.reduce((s, i) => s + i.storyPoints, 0);
+  const unassigned = included.filter(i => !storyRefs.has(i.ref) && !assignments[i.ref]).length;
+  const totalPoints = included.reduce((s, i) => s + points(i), 0);
   const totalTests = included.reduce((s, i) => s + i.testCases.length, 0);
 
   const invalidate = () => {
@@ -146,7 +181,7 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
   const apply = useMutation({
     mutationFn: () =>
       api.post(`/projects/${projectId}/planner/runs/${run.id}/apply`, {
-        assignments, excludedRefs: [...excluded], startDate,
+        assignments, excludedRefs: [...excluded], startDate, scheduleDaily,
       }),
     onSuccess: res => {
       const d = res.data.data;
@@ -174,7 +209,7 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
   const sprintBlock = (key: string | null, title: string, goal: string | null, dates: string | null) => {
     const rows = plan.issues.filter(i => i.sprintRef === key);
     if (rows.length === 0) return null;
-    const pts = rows.filter(i => !excluded.has(i.ref)).reduce((s, i) => s + i.storyPoints, 0);
+    const pts = rows.filter(i => !excluded.has(i.ref)).reduce((s, i) => s + points(i), 0);
     return (
       <section key={key ?? 'backlog'} className={`${card} overflow-hidden`}>
         <div className="px-4 py-3 bg-gray-50 dark:bg-gray-800/60">
@@ -191,7 +226,7 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
             <div key={e.ref}>
               <p className="px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400 border-t border-gray-100 dark:border-gray-700">Epic · {e.title}</p>
               {inEpic.map(i => (
-                <IssueRow key={i.ref} issue={i} members={members} assigneeId={assignments[i.ref] ?? null}
+                <IssueRow key={i.ref} issue={i} {...rowProps(i)} members={members} assigneeId={assignments[i.ref] ?? null}
                   included={!excluded.has(i.ref)} readOnly={readOnly}
                   onAssign={u => setAssignments(a => ({ ...a, [i.ref]: u }))} onToggle={() => toggle(i.ref)} />
               ))}
@@ -199,7 +234,7 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
           );
         })}
         {rows.filter(i => !i.epicRef || !epicTitle(i.epicRef)).map(i => (
-          <IssueRow key={i.ref} issue={i} members={members} assigneeId={assignments[i.ref] ?? null}
+          <IssueRow key={i.ref} issue={i} {...rowProps(i)} members={members} assigneeId={assignments[i.ref] ?? null}
             included={!excluded.has(i.ref)} readOnly={readOnly}
             onAssign={u => setAssignments(a => ({ ...a, [i.ref]: u }))} onToggle={() => toggle(i.ref)} />
         ))}
@@ -224,6 +259,7 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
           <p className="flex-1">This plan was applied{run.appliedAt ? ` on ${new Date(run.appliedAt).toLocaleString()}` : ''}.</p>
           <Link to={`/projects/${projectId}/backlog`} className="font-medium underline">Backlog</Link>
           <Link to={`/projects/${projectId}/board`} className="font-medium underline">Board</Link>
+          <Link to="/daily-dispatch" className="font-medium underline">Daily Dispatch</Link>
           <Link to={`/projects/${projectId}/test-cases`} className="font-medium underline">Test cases</Link>
         </div>
       )}
@@ -234,7 +270,8 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
         <p className="text-xs text-gray-400 mt-2">
           {plan.epics.length} epics · {sprintsInUse.length} sprints · {included.length} issues · {totalPoints} points · {totalTests} test cases
           {run.repo && <> · read {run.repo.files.length} files from {run.repo.fullName}@{run.repo.branch}</>}
-          {' · '}{run.model}
+          {' · '}{run.sourceLabel || run.model}
+          {run.source && run.source !== 'builtin_claude' && ` (${run.source.replace('_', ' ')})`}
           {run.usage.outputTokens ? ` · ${(run.usage.inputTokens ?? 0).toLocaleString()} in / ${run.usage.outputTokens.toLocaleString()} out tokens` : ''}
         </p>
 
@@ -307,8 +344,12 @@ export function PlanReview({ projectId, run, members, sprintLengthDays }: Props)
             <strong>{included.length}</strong> issues
             {unassigned > 0 && <span className="text-amber-600"> · {unassigned} unassigned</span>}
           </div>
-          <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 ml-auto">
-            First sprint starts
+          <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300 ml-auto cursor-pointer">
+            <input type="checkbox" checked={scheduleDaily} onChange={e => setScheduleDaily(e.target.checked)} className="rounded" />
+            Also schedule in Daily Dispatch
+          </label>
+          <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+            Start date
             <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
               className="px-2 py-1 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-white" />
           </label>

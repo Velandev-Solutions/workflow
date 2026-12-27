@@ -3,6 +3,10 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { usePermissions } from '../hooks/usePermissions';
+import { useAuthStore } from '../store/authStore';
+import { isOwnTask } from '../roles';
+import { apiError } from '../components/planner/types';
+import { TaskDetailsPanel } from '../components/TaskDetailsPanel';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { PriorityBadge } from '../components/PriorityBadge';
 import { toast } from '../components/Toast';
@@ -32,7 +36,8 @@ export default function IssueDetail() {
   const [logDesc, setLogDesc] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const { canEdit, canDelete, canComment } = usePermissions({ projectId });
+  const { canEdit: isStaff, canDelete, canComment, canManageProject: canManage } = usePermissions({ projectId });
+  const me = useAuthStore(s => s.user);
 
   const issueQ = useQuery({
     queryKey: ['issue', issueId],
@@ -88,6 +93,9 @@ export default function IssueDetail() {
   });
 
   const issue = issueQ.data;
+  // Managers change any task. Employees work on their own, and rewrite only what they raised themselves.
+  const canWork = canManage || (isStaff && !!issue && isOwnTask(issue, me?.id));
+  const canEdit = canManage || (canWork && issue?.reporterId === me?.id);
   const statuses: any[] = statusesQ.data || [];
   const sprints: any[] = sprintsQ.data || [];
   const members: any[] = membersQ.data || [];
@@ -102,13 +110,13 @@ export default function IssueDetail() {
   const updateMutation = useMutation({
     mutationFn: (data: any) => api.put(`/issues/${issueId}`, data),
     onSuccess: () => { invalidate(); toast('success', 'Updated'); },
-    onError: () => toast('error', 'Update failed')
+    onError: (e: unknown) => toast('error', apiError(e, 'Update failed'))
   });
 
   const statusMutation = useMutation({
     mutationFn: (statusId: string) => api.patch(`/issues/${issueId}/status`, { statusId }),
     onSuccess: () => { invalidate(); toast('success', 'Status updated'); },
-    onError: () => toast('error', 'Failed')
+    onError: (e: unknown) => toast('error', apiError(e, 'Could not change the status'))
   });
 
   const commentMutation = useMutation({
@@ -241,6 +249,8 @@ export default function IssueDetail() {
             )}
           </div>
 
+          <TaskDetailsPanel key={issue.id} task={issue} userId={me?.id} canEdit={canEdit} canWork={canWork} canManage={canManage} />
+
           {/* Tabs */}
           <div className="border-b border-gray-200 dark:border-gray-700 mb-4">
             <div className="flex gap-1">
@@ -269,7 +279,7 @@ export default function IssueDetail() {
           {/* Test cases */}
           {activeTab === 'tests' && (
             <div className="space-y-3">
-              {canEdit && (
+              {isStaff && (
                 <button
                   onClick={() => setCreatingTest(true)}
                   className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
@@ -286,8 +296,8 @@ export default function IssueDetail() {
                   <TestCaseCard
                     key={tc.id}
                     tc={tc}
-                    canRun={canEdit}
-                    canEdit={canEdit}
+                    canRun={isStaff}
+                    canEdit={canWork}
                     canDelete={canDelete}
                     onEdit={setEditingTest}
                     onDelete={setDeletingTest}
@@ -321,7 +331,7 @@ export default function IssueDetail() {
               {/* Add comment — members and above */}
               {canComment ? (
               <div className="flex gap-3 mt-4 pt-4 border-t border-gray-100 dark:border-gray-700">
-                <MemberAvatar name={issue.reporter?.name || ''} size="sm" />
+                <MemberAvatar name={me?.name || ''} avatarUrl={me?.avatarUrl ?? undefined} size="sm" />
                 <div className="flex-1">
                   <textarea
                     value={newComment}
@@ -374,7 +384,7 @@ export default function IssueDetail() {
                   <p className="text-sm text-blue-700 dark:text-blue-300 font-medium">Total logged: {issue.loggedHours}h</p>
                 </div>
               )}
-              {canEdit && (
+              {isStaff && (
               <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
                 <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Log Work</h4>
                 <div className="flex gap-3 items-end">
@@ -427,7 +437,8 @@ export default function IssueDetail() {
               <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5 block">Status</label>
               <select
                 value={issue.statusId}
-                disabled={!canEdit}
+                aria-label="Status"
+                disabled={!canWork}
                 onChange={e => statusMutation.mutate(e.target.value)}
                 className="w-full px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
               >
@@ -466,12 +477,13 @@ export default function IssueDetail() {
               <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5 block">Assignee</label>
               <select
                 value={issue.assigneeId || ''}
-                disabled={!canEdit}
+                aria-label="Assignee"
+                disabled={!canManage}
                 onChange={e => updateMutation.mutate({ assigneeId: e.target.value || null })}
                 className="w-full px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <option value="">Unassigned</option>
-                {members.map((m: any) => (
+                {members.filter((m: any) => m.role !== 'viewer' || m.userId === issue.assigneeId).map((m: any) => (
                   <option key={m.userId || m.user?.id} value={m.userId || m.user?.id}>
                     {m.user?.name || m.name}
                   </option>
@@ -484,7 +496,7 @@ export default function IssueDetail() {
               <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5 block">Sprint</label>
               <select
                 value={issue.sprintId || ''}
-                disabled={!canEdit}
+                disabled={!canManage}
                 onChange={e => api.put(`/issues/${issueId}/sprint`, { sprintId: e.target.value || null })
                   .then(() => { qc.invalidateQueries({ queryKey: ['issue', issueId] }); toast('success', 'Sprint updated'); })}
                 className="w-full px-2 py-1.5 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
@@ -529,7 +541,7 @@ export default function IssueDetail() {
                     style={{ backgroundColor: il.label?.color + '25', color: il.label?.color, border: `1px solid ${il.label?.color}50` }}
                   >
                     {il.label?.name}
-                    {canEdit && (
+                    {canWork && (
                       <button
                         onClick={() => api.delete(`/issues/${issueId}/labels/${il.labelId}`)
                           .then(() => qc.invalidateQueries({ queryKey: ['issue', issueId] }))}
@@ -542,7 +554,7 @@ export default function IssueDetail() {
                 ))}
               </div>
               <select
-                disabled={!canEdit}
+                disabled={!canWork}
                 onChange={e => {
                   if (!e.target.value) return;
                   api.post(`/issues/${issueId}/labels`, { labelId: e.target.value })

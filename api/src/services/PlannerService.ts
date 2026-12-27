@@ -9,12 +9,14 @@ import { generatePlan, PlannerError, PlannerScreenshot } from '../planner/claude
 import { fetchRepoContext, parseGithubUrl, RepoContext, RepoError } from '../planner/github';
 import { assignIssues } from '../planner/assign';
 import { applyPlan, ApplyError } from '../planner/apply';
-import { Plan, parseSkills, planSchema } from '../planner/schema';
+import { Plan, storyRefsWithTasks, parsePlan, parseReferenceUiUrls, parseSkills, planSchema, PLAN_JSON_SCHEMA } from '../planner/schema';
 
 /** What we store in PlanRun.plan: the plan plus who Claude's rules suggest for each issue. */
 export interface PlanEnvelope {
   plan: Plan;
   assignments: Record<string, string | null>;
+  /** Brief screenshots in the order the plan numbers them */
+  screenshotIds?: string[];
 }
 
 const STALE_AFTER_MS = 15 * 60_000;
@@ -81,7 +83,7 @@ export class PlannerService {
     try {
       const run = await prisma.planRun.findUniqueOrThrow({
         where: { id: runId },
-        include: { brief: { include: { screenshots: true } }, project: true },
+        include: { brief: { include: { screenshots: { orderBy: { createdAt: 'asc' } } } }, project: true },
       });
       lastProjectId = run.projectId;
       const { brief, project } = run;
@@ -103,6 +105,7 @@ export class PlannerService {
       // Load design screenshots from disk
       const warnings: string[] = [];
       const screenshots: PlannerScreenshot[] = [];
+      const screenshotIds: string[] = [];
       for (const s of brief.screenshots) {
         try {
           const data = await fs.readFile(path.join(screenshotDir(project.id), s.storedName));
@@ -112,6 +115,7 @@ export class PlannerService {
             mediaType: s.mimeType as PlannerScreenshot['mediaType'],
             base64: data.toString('base64'),
           });
+          screenshotIds.push(s.id);
         } catch {
           warnings.push(`Screenshot "${s.filename}" could not be read and was skipped.`);
         }
@@ -123,6 +127,9 @@ export class PlannerService {
           projectKey: project.key,
           prompt: brief.prompt,
           workDescription: brief.workDescription,
+          functionality: brief.functionality,
+          referenceUiUrls: parseReferenceUiUrls(brief.referenceUiUrls),
+          planningMode: brief.planningMode,
           repoUrl: brief.repoUrl,
           repo,
           sprintLengthDays: brief.sprintLengthDays,
@@ -144,8 +151,9 @@ export class PlannerService {
         },
       );
 
+      const stories = storyRefsWithTasks(result.plan.issues);
       const assigned = assignIssues(
-        result.plan.issues.map((i) => ({
+        result.plan.issues.filter((i) => !stories.has(i.ref)).map((i) => ({
           ref: i.ref, requiredRole: i.requiredRole, storyPoints: i.storyPoints, sprintRef: i.sprintRef, priority: i.priority,
         })),
         assignable.map((m) => ({
@@ -154,7 +162,7 @@ export class PlannerService {
         result.plan.sprints.map((s) => s.ref),
       );
 
-      const envelope: PlanEnvelope = { plan: result.plan, assignments: assigned.assignments };
+      const envelope: PlanEnvelope = { plan: result.plan, assignments: assigned.assignments, screenshotIds };
       await prisma.planRun.update({
         where: { id: runId },
         data: {
@@ -179,11 +187,198 @@ export class PlannerService {
     }
   }
 
+  static async importExternalPlan(
+    projectId: string,
+    actorId: string,
+    rawPlan: unknown,
+    meta: {
+      source: 'remote_ai' | 'json_import'; sourceLabel?: string; apiTokenId?: string; tokenPrefix?: string;
+      /** issue ref → userId: who the caller suggests; the rest is suggested by skill and capacity */
+      assignments?: Record<string, string | null>;
+    },
+  ) {
+    const project = await prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) throw new HttpError(404, 'NOT_FOUND', 'Project not found');
+
+    // Ensure a brief exists (FK constraint on PlanRun.briefId)
+    const withShots = { screenshots: { select: { id: true }, orderBy: { createdAt: 'asc' as const } } };
+    let brief = await prisma.projectBrief.findUnique({ where: { projectId }, include: withShots });
+    if (!brief) {
+      brief = await prisma.projectBrief.create({
+        include: withShots,
+        data: {
+          projectId,
+          createdBy: actorId,
+          prompt: `Imported via ${meta.sourceLabel || meta.source}`,
+        },
+      });
+    }
+
+    const parsed = parsePlan(rawPlan);
+    if (!parsed.ok) {
+      throw new HttpError(400, 'INVALID_PLAN', `Plan failed validation: ${parsed.errors.slice(0, 5).join('; ')}`);
+    }
+
+    const memberRows = await prisma.projectMember.findMany({
+      where: { projectId },
+      include: { user: { select: { id: true, name: true } } },
+    });
+    const assignable = memberRows.filter((m) => ASSIGNABLE.has(m.role));
+    const orgMembers = await prisma.orgMember.findMany({
+      where: { orgId: project.orgId, userId: { in: assignable.map((m) => m.userId) } },
+      select: { userId: true, skills: true },
+    });
+    const orgSkillMap = new Map(orgMembers.map((o) => [o.userId, parseSkills(o.skills)]));
+
+    const suggested = Object.entries(meta.assignments ?? {}).filter((e): e is [string, string] => !!e[1]);
+    for (const [ref, userId] of suggested) {
+      if (!parsed.plan.issues.some((i) => i.ref === ref)) {
+        throw new HttpError(400, 'INVALID_ASSIGNEE', `assignments: no issue has the ref "${ref}".`);
+      }
+      if (!assignable.some((m) => m.userId === userId)) {
+        throw new HttpError(400, 'INVALID_ASSIGNEE', `assignments: ${ref} is given to someone who is not on this project. Add them to the project first.`);
+      }
+    }
+
+    const stories = storyRefsWithTasks(parsed.plan.issues);
+    const assigned = assignIssues(
+      parsed.plan.issues.filter((i) => !stories.has(i.ref)).map((i) => ({
+        ref: i.ref,
+        requiredRole: i.requiredRole,
+        storyPoints: i.storyPoints,
+        sprintRef: i.sprintRef,
+        priority: i.priority,
+      })),
+      assignable.map((m) => ({
+        userId: m.userId,
+        name: m.user.name,
+        skills: [...new Set([...parseSkills(m.skills), ...(orgSkillMap.get(m.userId) ?? [])])],
+        capacityPoints: m.capacityPoints,
+      })),
+      parsed.plan.sprints.map((s) => s.ref),
+    );
+
+    const envelope: PlanEnvelope = {
+      plan: parsed.plan,
+      assignments: { ...assigned.assignments, ...Object.fromEntries(suggested) },
+      screenshotIds: brief.screenshots.map((s) => s.id),
+    };
+    const run = await prisma.planRun.create({
+      data: {
+        projectId,
+        briefId: brief.id,
+        status: 'ready',
+        model: meta.sourceLabel || (meta.source === 'remote_ai' ? 'remote-ai' : 'json-import'),
+        source: meta.source,
+        sourceLabel: meta.sourceLabel || null,
+        apiTokenId: meta.apiTokenId || null,
+        plan: JSON.stringify(envelope),
+        warnings: JSON.stringify([...parsed.warnings, ...assigned.warnings]),
+        createdBy: actorId,
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        orgId: project.orgId,
+        actorId,
+        action: 'plan.imported',
+        targetType: 'project',
+        targetId: projectId,
+        metadata: JSON.stringify({
+          runId: run.id,
+          source: meta.source,
+          sourceLabel: meta.sourceLabel,
+          tokenPrefix: meta.tokenPrefix,
+          issues: parsed.plan.issues.length,
+        }),
+      },
+    }).catch(() => {});
+
+    io.to(`project_${projectId}`).emit('plan:updated', { runId: run.id, status: 'ready' });
+    return {
+      id: run.id,
+      status: run.status,
+      source: run.source,
+      warnings: [...parsed.warnings, ...assigned.warnings],
+      issues: parsed.plan.issues.length,
+      sprints: parsed.plan.sprints.length,
+      reviewUrl: `${config.appUrl}/projects/${projectId}/planner`,
+    };
+  }
+
+  static async buildPromptPack(projectId: string) {
+    const project = await prisma.project.findUnique({
+      where: { id: projectId },
+      include: {
+        brief: { include: { screenshots: { orderBy: { createdAt: 'asc' } } } },
+        members: { include: { user: { select: { id: true, name: true } } } },
+      },
+    });
+    if (!project) throw new HttpError(404, 'NOT_FOUND', 'Project not found');
+    const orgMembers = await prisma.orgMember.findMany({
+      where: { orgId: project.orgId, userId: { in: project.members.map((m) => m.userId) } },
+      select: { userId: true, skills: true, dailyCapacityHours: true, department: true },
+    });
+    const orgMap = new Map(orgMembers.map((o) => [o.userId, o]));
+
+    const brief = project.brief;
+    const uiUrls = parseReferenceUiUrls(brief?.referenceUiUrls);
+    const rosterLines = project.members
+      .filter((m) => ASSIGNABLE.has(m.role))
+      .map((m) => {
+        const om = orgMap.get(m.userId);
+        const skills = [...new Set([...parseSkills(m.skills), ...parseSkills(om?.skills)])];
+        return `- ${m.user.name} (${m.role}${om?.department ? `, ${om.department}` : ''}): skills [${skills.join(', ') || 'generalist'}], ${m.capacityPoints} pts/sprint, ${om?.dailyCapacityHours ?? 8}h/day`;
+      });
+
+    const shotLines = (brief?.screenshots ?? []).map(
+      (s, idx) => `- Screenshot ${idx + 1}: ${s.filename}${s.caption ? ` — ${s.caption}` : ''}`,
+    );
+
+    const promptText = [
+      `You are planning an internal IT project inside FlowDesk.`,
+      `Project: ${project.name} (${project.key})`,
+      brief?.repoUrl ? `Repository: ${brief.repoUrl}` : `Repository: none (greenfield / internal tool)`,
+      `Planning mode: ${brief?.planningMode ?? 'sprint'} (sprint length: ${brief?.sprintLengthDays ?? 14} days, max sprints: ${brief?.maxSprints ?? 4})`,
+      '',
+      '## Goal / Prompt',
+      brief?.prompt || '(Describe what needs to be built)',
+      ...(brief?.workDescription ? ['', '## Work Description & Scope', brief.workDescription] : []),
+      ...(brief?.functionality ? ['', '## Functionality & Features', brief.functionality] : []),
+      ...(uiUrls.length
+        ? ['', '## Reference UI Links', ...uiUrls.map((u) => `- ${u.label}: ${u.url}${u.notes ? ` (${u.notes})` : ''}`)]
+        : []),
+      ...(shotLines.length ? ['', '## Attached Reference Screenshots (attach them in your AI chat)', ...shotLines] : []),
+      '',
+      '## Team Roster',
+      ...(rosterLines.length ? rosterLines : ['- (No assignable members yet)']),
+      '',
+      '## Output Rules',
+      '- Return ONLY a valid JSON object matching the schema below (no markdown fences or commentary outside JSON).',
+      '- Include realistic `estimatedHours` (e.g. 1, 2, 4, 6, 8) and `dayOffset` (0 = Day 1, 1 = Day 2, or null for backlog) on every issue so daily dispatch works immediately.',
+      '- Include concrete `acceptanceCriteria` and 1–4 `testCases` per issue.',
+      '- When a story needs a screen and an API, plan three issues: the story, a UI task and a backend task with `storyRef` set to the story, and the UI task depending on the backend task.',
+      '- Give every task a ready-to-paste `prompt` and numbered `instructions`; draft the `endpoints` (method, path, request, response) on backend tasks. Put a `userStory` on stories.',
+      '- Leave `uiScreenUrl`, `repoUrl` and `pushRepoUrl` empty unless a link is given above. Never invent links.',
+      '',
+      '## JSON Schema',
+      JSON.stringify(PLAN_JSON_SCHEMA, null, 2),
+    ].join('\n');
+
+    return { projectId: project.id, promptText, schema: PLAN_JSON_SCHEMA };
+  }
+
   static async applyRun(
     projectId: string,
     runId: string,
     actorId: string,
-    body: { assignments?: Record<string, string | null>; excludedRefs?: string[]; startDate?: string },
+    body: {
+      assignments?: Record<string, string | null>;
+      excludedRefs?: string[];
+      startDate?: string;
+      scheduleDaily?: boolean;
+    },
   ) {
     const run = await prisma.planRun.findFirst({ where: { id: runId, projectId }, include: { brief: true, project: true } });
     if (!run) throw new HttpError(404, 'NOT_FOUND', 'Plan not found');
@@ -209,6 +404,9 @@ export class PlannerService {
       result = await applyPlan(prisma, plan, {
         runId, projectId, actorId, startDate, sprintLengthDays: run.brief.sprintLengthDays,
         assignments, excludedRefs: (body.excludedRefs ?? []).filter((r) => refs.has(r)),
+        scheduleDaily: body.scheduleDaily ?? run.brief.planningMode !== 'sprint',
+        screenshotIds: stored.screenshotIds,
+        assignmentSource: run.source === 'remote_ai' ? 'remote_ai' : 'builtin_ai',
       });
     } catch (err) {
       if (err instanceof ApplyError) {

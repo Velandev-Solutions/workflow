@@ -20,6 +20,9 @@ import searchRoutes from './routes/search.routes';
 import usersRoutes from './routes/users.routes';
 import invitationsRoutes from './routes/invitations.routes';
 import plannerRoutes from './routes/planner.routes';
+import dailyRoutes from './routes/daily.routes';
+import tokensRoutes from './routes/tokens.routes';
+import aiBridgeRoutes from './routes/aiBridge.routes';
 import { projectTestCaseRoutes, testCaseRoutes } from './routes/testcases.routes';
 import { errorHandler } from './middleware/errorHandler';
 
@@ -86,6 +89,9 @@ app.use('/api/v1/reports', reportsRoutes);
 app.use('/api/v1/search', searchRoutes);
 app.use('/api/v1/users', usersRoutes);
 app.use('/api/v1/invitations', invitationsRoutes);
+app.use('/api/v1/daily', dailyRoutes);
+app.use('/api/v1/tokens', tokensRoutes);
+app.use('/api/v1/ai-bridge', aiBridgeRoutes);
 
 app.use(errorHandler);
 
@@ -115,6 +121,16 @@ io.on('connection', (socket) => {
 
   socket.on('leave_project', (projectId) => {
     socket.leave(`project_${projectId}`);
+  });
+
+  socket.on('join_dispatch', async () => {
+    const orgMember = await prisma.orgMember.findFirst({ where: { userId }, select: { orgId: true } });
+    if (orgMember) socket.join(`dispatch_${orgMember.orgId}`);
+  });
+
+  socket.on('leave_dispatch', async () => {
+    const orgMember = await prisma.orgMember.findFirst({ where: { userId }, select: { orgId: true } });
+    if (orgMember) socket.leave(`dispatch_${orgMember.orgId}`);
   });
 });
 

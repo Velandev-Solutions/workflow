@@ -30,6 +30,11 @@ const NotificationsPage = React.lazy(() => import('./pages/NotificationsPage'));
 const SearchPage = React.lazy(() => import('./pages/SearchPage'));
 const AiPlanner = React.lazy(() => import('./pages/AiPlanner'));
 const TestCases = React.lazy(() => import('./pages/TestCases'));
+const MyDay = React.lazy(() => import('./pages/MyDay'));
+const DailyDispatch = React.lazy(() => import('./pages/DailyDispatch'));
+const Availability = React.lazy(() => import('./pages/Availability'));
+const ProjectDaily = React.lazy(() => import('./pages/ProjectDaily'));
+const AiConnect = React.lazy(() => import('./pages/AiConnect'));
 
 function LoadingScreen() {
   return (
@@ -108,8 +113,13 @@ export default function App() {
             <Route path="/verify-email/:token" element={<VerifyEmail />} />
             <Route path="/invite/:token" element={<AcceptInvite />} />
             <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+            <Route path="/my-day" element={<ProtectedRoute><MyDay /></ProtectedRoute>} />
+            <Route path="/daily-dispatch" element={<ProtectedRoute><DailyDispatch /></ProtectedRoute>} />
+            <Route path="/availability" element={<ProtectedRoute><Availability /></ProtectedRoute>} />
+            <Route path="/ai-connect" element={<ProtectedRoute><AiConnect /></ProtectedRoute>} />
             <Route path="/projects" element={<ProtectedRoute><ProjectsList /></ProtectedRoute>} />
             <Route path="/projects/new" element={<ProtectedRoute><CreateProject /></ProtectedRoute>} />
+            <Route path="/projects/:id/daily" element={<ProjectRoute><ProjectDaily /></ProjectRoute>} />
             <Route path="/projects/:id/board" element={<ProjectRoute><KanbanBoard /></ProjectRoute>} />
             <Route path="/projects/:id/backlog" element={<ProjectRoute><Backlog /></ProjectRoute>} />
             <Route path="/projects/:id/issues/:issueId" element={<ProjectRoute><IssueDetail /></ProjectRoute>} />

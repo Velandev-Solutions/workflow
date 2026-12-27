@@ -30,6 +30,9 @@ export interface PlannerInput {
   projectKey: string;
   prompt: string;
   workDescription: string | null;
+  functionality?: string | null;
+  referenceUiUrls?: Array<{ label: string; url: string; notes?: string }>;
+  planningMode?: 'sprint' | 'daily' | 'both' | string;
   repoUrl: string | null;
   repo: RepoContext | null;
   sprintLengthDays: number;
@@ -82,17 +85,28 @@ export const SYSTEM_PROMPT = `You are the planning engine inside FlowDesk, an in
   - description: markdown. Say what to build and why, and which existing files/modules it touches when repository context shows them. When proposing something new, say it is new. Do not cite files that are not in the repository context.
   - acceptanceCriteria: concrete, individually testable statements.
   - designNotes: when design screenshots are provided and relevant, describe the UI to implement and refer to the screenshot by number ("Screenshot 2"). Otherwise an empty string.
+  - screenNumbers: the numbers of the design screenshots this issue implements, e.g. [2]. Empty when none apply.
+  - uiScreenUrl: the reference UI link from the brief that shows this screen. Never make up a link; use an empty string when the brief has none.
+  - userStory: "As a <who>, I want <what>, so that <why>." On stories. Empty string on their tasks.
+  - prompt: a complete, ready-to-paste prompt for an AI coding assistant that would do this one issue: context, what to build, files or stack when known, the rules it must follow, and how to check the result. Empty string on stories that have their own tasks.
+  - endpoints: on backend work, a draft of every API endpoint: method, path, what it does, request (JSON example with field names and types, or "none") and response (JSON example plus the error responses). The backend developer corrects and confirms them. Empty array when the issue has no API.
+  - instructions: short numbered steps telling the person how to carry out the work and what to hand over.
+  - repoUrl, pushRepoUrl: only when the brief names a separate repository for this kind of work: where to take the code from, and where to push it. Otherwise empty strings (the project repository is used).
+  - storyRef: see "UI and backend".
   - storyPoints: one of ${STORY_POINT_VALUES.join(', ')}.
+  - estimatedHours: realistic single-person engineering effort in hours (e.g. 1, 2, 4, 6, 8) so daily work dispatch can balance team capacity accurately.
+  - dayOffset: 0 for Day 1, 1 for Day 2, etc. (or null if unscheduled backlog). Used to place work on the daily dispatch calendar.
   - requiredRole: the skill needed, one of ${SKILLS.join(', ')}, or "other". You do NOT choose people; the system assigns by skill and capacity.
   - dependsOn: refs of issues that must finish first. Never create cycles, and never depend on an issue scheduled in a later sprint.
   - sprintRef: the sprint it is scheduled in, or null for backlog (use sparingly, for nice-to-haves).
+- UI and backend: when a story needs both a screen and an API, plan it as three issues in the same sprint: the story (type story), one UI task and one backend task (type task) with storyRef set to the story's ref. The UI task dependsOn the backend task. Estimate only the two tasks; the story's own points and hours are ignored. For everything else storyRef is null.
 - testCases (on every issue, 2-${LIMITS.testCasesPerIssue}): this is test design, so be thorough and concrete.
   - Cover the happy path, at least one negative or edge case, and add security (auth, permissions, input handling), ui (when there is a design reference), accessibility or performance cases where the issue warrants them.
   - Each case has preconditions, numbered steps where every step has an action and its own expected result, and an overall expectedResult. Use realistic data in steps. Avoid vague steps such as "verify it works".
   - type is one of functional, negative, edge, ui, security, performance, accessibility, regression.
 
 ## Sizing and ordering
-- Total story points in a sprint must not exceed the combined sprint capacity of the team. If the brief does not fit in the allowed sprints, schedule what fits, put the remainder in the backlog (sprintRef null), and say so in risks.
+- Total story points in a sprint (leaving out stories that have their own tasks) must not exceed the combined sprint capacity of the team. If the brief does not fit in the allowed sprints, schedule what fits, put the remainder in the backlog (sprintRef null), and say so in risks.
 - Order work so dependencies land in earlier or the same sprint.
 - Size for the roster you are given. If a needed skill is missing from the team, still plan the work, set the requiredRole honestly, and mention the gap in risks.
 
@@ -142,6 +156,11 @@ export function buildUserContent(input: PlannerInput, priorErrors?: string[]): a
       '<brief>',
       `Goal / prompt:\n${input.prompt}`,
       input.workDescription ? `\nWork description:\n${input.workDescription}` : '',
+      input.functionality ? `\nFunctionality & features:\n${input.functionality}` : '',
+      input.referenceUiUrls && input.referenceUiUrls.length > 0
+        ? `\nReference UI links:\n${input.referenceUiUrls.map((u) => `- ${u.label}: ${u.url}${u.notes ? ` (${u.notes})` : ''}`).join('\n')}`
+        : '',
+      input.planningMode ? `\nPlanning mode: ${input.planningMode} (include estimatedHours and dayOffset on every issue)` : '',
       input.repoUrl ? `\nRepository URL: ${input.repoUrl}` : '',
       '</brief>',
     ]

@@ -1,10 +1,20 @@
 import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useNotificationStore } from '../store/notificationStore';
 import { toast } from '../components/Toast';
 import { Bell, Check, CheckCheck, Trash2 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+
+function linkFor(n: { metadata?: string }): string | null {
+  try {
+    const { projectId, issueId } = JSON.parse(n.metadata || '{}');
+    return projectId ? `/projects/${projectId}/${issueId ? `issues/${issueId}` : 'board'}` : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function NotificationsPage() {
   const qc = useQueryClient();
@@ -50,6 +60,7 @@ export default function NotificationsPage() {
     issue_assigned: 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400',
     issue_commented: 'bg-green-100 text-green-600 dark:bg-green-900/30 dark:text-green-400',
     issue_status_changed: 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400',
+    backend_ready: 'bg-green-100 text-green-600 dark:bg-green-900/30 dark:text-green-400',
     sprint_started: 'bg-purple-100 text-purple-600 dark:bg-purple-900/30 dark:text-purple-400',
     mention: 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
   };
@@ -102,6 +113,7 @@ export default function NotificationsPage() {
             <div className="divide-y divide-gray-100 dark:divide-gray-700">
               {notifications.map((n: any) => {
                 const isUnread = !n.readAt;
+                const to = linkFor(n);
                 const colorClass = typeColors[n.type] || 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400';
                 return (
                   <div
@@ -117,7 +129,7 @@ export default function NotificationsPage() {
                     {/* Content */}
                     <div className="flex-1 min-w-0">
                       <p className={`text-sm font-medium ${isUnread ? 'text-gray-900 dark:text-white' : 'text-gray-700 dark:text-gray-300'}`}>
-                        {n.title}
+                        {to ? <Link to={to} onClick={() => isUnread && markReadMutation.mutate(n.id)} className="hover:underline">{n.title}</Link> : n.title}
                       </p>
                       {n.body && <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-2">{n.body}</p>}
                       <p className="text-xs text-gray-400 mt-1">

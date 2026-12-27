@@ -11,7 +11,7 @@ interface Sprint {
   _count?: { issues: number };
 }
 
-export function SprintCard({ sprint, onUpdate }: { sprint: Sprint; onUpdate: () => void }) {
+export function SprintCard({ sprint, canManage, onUpdate }: { sprint: Sprint; canManage: boolean; onUpdate: () => void }) {
   const handleStart = async () => {
     await api.post(`/sprints/${sprint.id}/start`);
     onUpdate();
@@ -40,7 +40,7 @@ export function SprintCard({ sprint, onUpdate }: { sprint: Sprint; onUpdate: () 
           <h3 className="font-semibold text-gray-900 dark:text-white">{sprint.name}</h3>
         </div>
         <div className="flex items-center gap-2">
-          {sprint.status === 'planning' && (
+          {canManage && sprint.status === 'planning' && (
             <button
               onClick={handleStart}
               className="px-3 py-1 text-xs bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium"
@@ -48,7 +48,7 @@ export function SprintCard({ sprint, onUpdate }: { sprint: Sprint; onUpdate: () 
               Start Sprint
             </button>
           )}
-          {sprint.status === 'active' && (
+          {canManage && sprint.status === 'active' && (
             <button
               onClick={handleComplete}
               className="px-3 py-1 text-xs bg-gray-600 hover:bg-gray-700 text-white rounded-lg font-medium"

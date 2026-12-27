@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { usePermissions } from '../hooks/usePermissions';
 import { SprintCard } from '../components/SprintCard';
 import { IssueModal } from '../components/IssueModal';
 import { PriorityBadge } from '../components/PriorityBadge';
@@ -10,6 +11,7 @@ import { Plus, AlignLeft, BarChart2, Users, Settings } from 'lucide-react';
 export default function Backlog() {
   const { id: projectId } = useParams<{ id: string }>();
   const qc = useQueryClient();
+  const { canManageProject, canCreate } = usePermissions({ projectId });
   const [showSprintModal, setShowSprintModal] = useState(false);
   const [showIssueModal, setShowIssueModal] = useState(false);
   const [sprintName, setSprintName] = useState('');
@@ -88,18 +90,22 @@ export default function Backlog() {
             </Link>
           ))}
           <div className="ml-auto flex items-center gap-2">
-            <button
-              onClick={() => setShowSprintModal(true)}
-              className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg font-medium"
-            >
-              Create Sprint
-            </button>
-            <button
-              onClick={() => setShowIssueModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg"
-            >
-              <Plus size={14} /> Create Issue
-            </button>
+            {canManageProject && (
+              <button
+                onClick={() => setShowSprintModal(true)}
+                className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg font-medium"
+              >
+                Create Sprint
+              </button>
+            )}
+            {canCreate && (
+              <button
+                onClick={() => setShowIssueModal(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg"
+              >
+                <Plus size={14} /> Create task
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -110,7 +116,7 @@ export default function Backlog() {
           <div className="mb-8 space-y-4">
             <h2 className="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Sprints</h2>
             {sprints.map(sprint => (
-              <SprintCard key={sprint.id} sprint={sprint} onUpdate={refetchSprints} />
+              <SprintCard key={sprint.id} sprint={sprint} canManage={canManageProject} onUpdate={refetchSprints} />
             ))}
           </div>
         )}
@@ -139,12 +145,14 @@ export default function Backlog() {
               <div className="px-4 py-12 text-center">
                 <AlignLeft size={32} className="mx-auto text-gray-300 dark:text-gray-600 mb-3" />
                 <p className="text-gray-500 dark:text-gray-400 text-sm">Your backlog is empty.</p>
-                <button
-                  onClick={() => setShowIssueModal(true)}
-                  className="mt-3 text-sm text-blue-600 hover:text-blue-700 font-medium"
-                >
-                  Create an issue
-                </button>
+                {canCreate && (
+                  <button
+                    onClick={() => setShowIssueModal(true)}
+                    className="mt-3 text-sm text-blue-600 hover:text-blue-700 font-medium"
+                  >
+                    Create a task
+                  </button>
+                )}
               </div>
             )}
           </div>

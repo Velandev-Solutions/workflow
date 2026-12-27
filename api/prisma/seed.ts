@@ -51,18 +51,19 @@ async function main() {
     create: { email: 'viewer@flowdesk.io', name: 'Dan Viewer', passwordHash, isEmailVerified: true }
   });
 
-  // ── Org memberships ───────────────────────────────────
-  for (const [u, role] of [
-    [owner, 'owner'],
-    [admin, 'admin'],
-    [manager, 'member'],
-    [member, 'member'],
-    [viewer, 'member'],
-  ] as const) {
+  // ── Org memberships (with IT skills & daily capacity) ──
+  const orgProfiles = [
+    [owner, 'owner', 'Engineering', 'Tech Lead', ['fullstack', 'devops'], 8],
+    [admin, 'admin', 'Engineering', 'Engineering Manager', ['backend', 'qa'], 6],
+    [manager, 'member', 'Engineering', 'Project Lead', ['backend', 'data'], 8],
+    [member, 'member', 'Frontend', 'UI Developer', ['frontend', 'design'], 8],
+    [viewer, 'member', 'Stakeholder', 'Product Observer', [], 0],
+  ] as const;
+  for (const [u, role, department, jobTitle, skills, dailyCapacityHours] of orgProfiles) {
     await prisma.orgMember.upsert({
       where: { orgId_userId: { orgId: org.id, userId: u.id } },
-      update: {},
-      create: { orgId: org.id, userId: u.id, role }
+      update: { department, jobTitle, skills: JSON.stringify(skills), dailyCapacityHours },
+      create: { orgId: org.id, userId: u.id, role, department, jobTitle, skills: JSON.stringify(skills), dailyCapacityHours }
     });
   }
 
@@ -264,6 +265,89 @@ async function main() {
       status: 'pending',
     }
   });
+
+  // ── Second IT project (Infra & DevOps) + today's daily ops sample ──
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+
+  const infraProject = await prisma.project.upsert({
+    where: { orgId_key: { orgId: org.id, key: 'INF' } },
+    update: {},
+    create: {
+      orgId: org.id,
+      name: 'Infra & DevOps',
+      key: 'INF',
+      description: 'Internal infrastructure, CI/CD pipelines, monitoring, and deployments',
+      color: '#10B981',
+      template: 'kanban',
+      createdBy: owner.id,
+    },
+  });
+  for (const [u, role, skills] of [
+    [owner, 'owner', ['fullstack', 'devops']],
+    [admin, 'manager', ['backend', 'qa']],
+    [manager, 'manager', ['backend', 'devops']],
+    [member, 'member', ['frontend', 'design']],
+  ] as const) {
+    await prisma.projectMember.upsert({
+      where: { projectId_userId: { projectId: infraProject.id, userId: u.id } },
+      update: { skills: JSON.stringify(skills) },
+      create: { projectId: infraProject.id, userId: u.id, role, skills: JSON.stringify(skills) },
+    });
+  }
+  const infraTodo = await prisma.issueStatus.upsert({
+    where: { projectId_position: { projectId: infraProject.id, position: 0 } },
+    update: {},
+    create: { projectId: infraProject.id, name: 'To Do', color: '#6B7280', category: 'todo', position: 0, isDefault: true },
+  });
+  await prisma.issueStatus.upsert({
+    where: { projectId_position: { projectId: infraProject.id, position: 1 } },
+    update: {},
+    create: { projectId: infraProject.id, name: 'In Progress', color: '#3B82F6', category: 'in_progress', position: 1 },
+  });
+  await prisma.issueStatus.upsert({
+    where: { projectId_position: { projectId: infraProject.id, position: 2 } },
+    update: {},
+    create: { projectId: infraProject.id, name: 'Done', color: '#10B981', category: 'done', position: 2 },
+  });
+  if (infraProject.issueCounter < 2) {
+    await prisma.project.update({ where: { id: infraProject.id }, data: { issueCounter: 2 } });
+  }
+  await prisma.issue.upsert({
+    where: { projectId_issueNumber: { projectId: infraProject.id, issueNumber: 1 } },
+    update: { scheduledDate: today },
+    create: {
+      projectId: infraProject.id, issueNumber: 1, title: 'Verify nightly DB backup restore',
+      description: 'Run automated restore verification on staging replica and confirm checksums.',
+      type: 'task', priority: 'high', statusId: infraTodo.id, reporterId: owner.id,
+      scheduledDate: today, requiredSkill: 'devops', estimatedHours: 1.5, assignmentSource: 'manual',
+    },
+  });
+  await prisma.issue.upsert({
+    where: { projectId_issueNumber: { projectId: infraProject.id, issueNumber: 2 } },
+    update: { scheduledDate: today },
+    create: {
+      projectId: infraProject.id, issueNumber: 2, title: 'Audit API latency spikes after deploy',
+      description: 'Inspect p95 endpoints on internal gateway and add missing index.',
+      type: 'bug', priority: 'critical', statusId: infraTodo.id, reporterId: admin.id,
+      scheduledDate: today, requiredSkill: 'backend', estimatedHours: 2.5, assignmentSource: 'manual',
+    },
+  });
+  // Today's sample availability
+  for (const [u, status, availableHours, note] of [
+    [owner, 'available', 8, 'In office'],
+    [admin, 'half_day', 4, 'Afternoon leave'],
+    [manager, 'wfh', 8, 'Remote today'],
+    [member, 'available', 8, 'In office'],
+  ] as const) {
+    await prisma.memberAvailability.upsert({
+      where: { orgId_userId_date: { orgId: org.id, userId: u.id, date: today } },
+      update: {},
+      create: { orgId: org.id, userId: u.id, date: today, status, availableHours, note },
+    });
+  }
 
   console.log('\n✅ Database seeded successfully!');
   console.log(`   Org: ${org.name} (${org.slug})`);

@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../server';
 import { AuthRequest } from '../middleware/authenticate';
+import { visibleProjects } from '../middleware/projectAccess';
 
 export class SearchController {
   static async search(req: AuthRequest, res: Response) {
@@ -16,7 +17,7 @@ export class SearchController {
         prisma.issue.findMany({
           where: {
             title: { contains: query },
-            project: { members: { some: { userId: req.user!.id } } }
+            project: visibleProjects(req.user!.id)
           },
           take: 10,
           include: {
@@ -29,7 +30,7 @@ export class SearchController {
         prisma.project.findMany({
           where: {
             name: { contains: query },
-            members: { some: { userId: req.user!.id } }
+            ...visibleProjects(req.user!.id)
           },
           take: 5,
           select: { id: true, name: true, key: true, color: true, status: true }

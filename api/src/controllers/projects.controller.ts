@@ -1,16 +1,21 @@
 import { Response } from 'express';
 import { prisma } from '../server';
 import { AuthRequest } from '../middleware/authenticate';
+import { visibleProjects } from '../middleware/projectAccess';
 import { SKILLS, normalizeSkills, parseSkills } from '../planner/schema';
 
 export class ProjectsController {
   static async list(req: AuthRequest, res: Response) {
     try {
       const projects = await prisma.project.findMany({
-        where: { members: { some: { userId: req.user!.id } }, status: { not: 'archived' } },
-        include: { _count: { select: { issues: true, members: true } } }
+        where: { ...visibleProjects(req.user!.id), status: { not: 'archived' } },
+        include: {
+          _count: { select: { issues: true, members: true } },
+          members: { where: { userId: req.user!.id }, select: { role: true } }
+        }
       });
-      res.json({ data: projects, meta: { total: projects.length } });
+      // Seeing a project without being on it means the caller runs the org
+      res.json({ data: projects.map(({ members, ...p }) => ({ ...p, myRole: members[0]?.role ?? 'manager' })), meta: { total: projects.length } });
     } catch (err: any) {
       res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
     }
@@ -165,7 +170,10 @@ export class ProjectsController {
       if (role && !ASSIGNABLE_ROLES.includes(role)) {
         return res.status(400).json({ error: { code: 'INVALID_ROLE', message: `Role must be one of: ${ASSIGNABLE_ROLES.join(', ')}` } });
       }
-      const user = await prisma.user.findUnique({ where: { email } });
+      // Only people from the project's own company; anyone else has to be invited first
+      const user = await prisma.user.findFirst({
+        where: { email: String(email), orgMembers: { some: { org: { projects: { some: { id: req.params.id } } } } } }
+      });
       if (!user) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
 
       const existing = await prisma.projectMember.findUnique({
@@ -283,7 +291,8 @@ export class ProjectsController {
 
   static async deleteLabel(req: AuthRequest, res: Response) {
     try {
-      await prisma.label.delete({ where: { id: req.params.labelId } });
+      const { count } = await prisma.label.deleteMany({ where: { id: req.params.labelId, projectId: req.params.id } });
+      if (count === 0) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Label not found' } });
       res.json({ data: { success: true } });
     } catch (err: any) {
       res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });

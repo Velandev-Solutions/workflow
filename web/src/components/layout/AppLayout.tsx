@@ -3,13 +3,14 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, FolderKanban, Bell, Settings, User,
   Sun, Moon, Search, LogOut, ChevronDown, Plus, Menu,
-  Shield, Crown, Users, MailWarning
+  Shield, Crown, Users, MailWarning, CalendarCheck, CalendarClock, LayoutList, Bot
 } from 'lucide-react';
 import { toast } from '../Toast';
 import { useAuthStore } from '../../store/authStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import { api } from '../../api/client';
 import { useQuery } from '@tanstack/react-query';
+import { ORG_ROLE_LABEL, runsProjects } from '../../roles';
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -17,9 +18,10 @@ interface AppLayoutProps {
 
 // Role badge display config
 const ORG_ROLE_CONFIG: Record<string, { label: string; color: string; icon: typeof Crown }> = {
-  owner: { label: 'Owner', color: 'text-amber-500 bg-amber-50 dark:bg-amber-900/20', icon: Crown },
-  admin: { label: 'Admin', color: 'text-blue-600 bg-blue-50 dark:bg-blue-900/20', icon: Shield },
-  member: { label: 'Member', color: 'text-gray-500 bg-gray-100 dark:bg-gray-700', icon: Users }
+  owner: { label: ORG_ROLE_LABEL.owner, color: 'text-amber-500 bg-amber-50 dark:bg-amber-900/20', icon: Crown },
+  admin: { label: ORG_ROLE_LABEL.admin, color: 'text-blue-600 bg-blue-50 dark:bg-blue-900/20', icon: Shield },
+  manager: { label: 'Project Manager', color: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20', icon: Shield },
+  member: { label: ORG_ROLE_LABEL.member, color: 'text-gray-500 bg-gray-100 dark:bg-gray-700', icon: Users }
 };
 
 export default function AppLayout({ children }: AppLayoutProps) {
@@ -33,9 +35,6 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
   const orgRole = (user as any)?.orgRole || 'member';
   const isAdmin = orgRole === 'owner' || orgRole === 'admin';
-  const roleConfig = ORG_ROLE_CONFIG[orgRole] || ORG_ROLE_CONFIG.member;
-  const RoleIcon = roleConfig.icon;
-
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('theme', dark ? 'dark' : 'light');
@@ -55,6 +54,9 @@ export default function AppLayout({ children }: AppLayoutProps) {
   });
 
   const projects: any[] = projectsData || [];
+  const isManager = runsProjects(orgRole, projects);
+  const roleConfig = ORG_ROLE_CONFIG[isManager && !isAdmin ? 'manager' : orgRole] || ORG_ROLE_CONFIG.member;
+  const RoleIcon = roleConfig.icon;
 
   // Keep the bell badge accurate: poll unread count (socket pushes bump it live)
   const setUnreadCount = useNotificationStore(state => state.setUnreadCount);
@@ -69,7 +71,11 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
   const navLinks = [
     { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
+    { to: '/my-day', icon: CalendarCheck, label: 'My Day' },
+    ...(isManager ? [{ to: '/daily-dispatch', icon: LayoutList, label: 'Daily Dispatch' }] : []),
+    { to: '/availability', icon: CalendarClock, label: 'Availability' },
     { to: '/projects', icon: FolderKanban, label: 'Projects' },
+    ...(isManager ? [{ to: '/ai-connect', icon: Bot, label: 'AI Connect' }] : []),
     { to: '/notifications', icon: Bell, label: 'Notifications', badge: unreadCount },
   ];
 
@@ -116,7 +122,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
         {/* Nav Links */}
         <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto scrollbar-thin">
-          {navLinks.map(({ to, icon: Icon, label, badge }) => (
+          {navLinks.map(({ to, icon: Icon, label, badge }: { to: string; icon: typeof Bell; label: string; badge?: number }) => (
             <Link
               key={to}
               to={to}
@@ -128,7 +134,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
             >
               <Icon size={17} />
               {label}
-              {badge && badge > 0 && (
+              {!!badge && (
                 <span className="ml-auto bg-red-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full leading-none">
                   {badge > 99 ? '99+' : badge}
                 </span>
@@ -149,7 +155,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
               <Shield size={17} />
               Admin Panel
               <span className="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 font-medium">
-                {orgRole}
+                {roleConfig.label}
               </span>
             </Link>
           )}

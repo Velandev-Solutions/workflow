@@ -22,8 +22,20 @@ export class InvitationsController {
       const actorMember = await getActorOrg(req.user!.id);
       if (!actorMember) return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Not in an org' } });
 
+      if (!['owner', 'admin', 'member'].includes(role)) {
+        return res.status(400).json({ error: { code: 'INVALID_ROLE', message: 'Unknown role' } });
+      }
+      if (role === 'owner' && actorMember.role !== 'owner') {
+        return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only an MD can invite another MD' } });
+      }
+
       const org = await prisma.organization.findUnique({ where: { id: actorMember.orgId }, select: { id: true, name: true } });
       if (!org) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Org not found' } });
+
+      if (projectId) {
+        const project = await prisma.project.findFirst({ where: { id: String(projectId), orgId: org.id }, select: { id: true } });
+        if (!project) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Project not found' } });
+      }
 
       const existingUser = await prisma.user.findUnique({ where: { email }, select: { id: true } });
       if (existingUser) {
@@ -234,7 +246,11 @@ export class InvitationsController {
           create: { orgId: invite.orgId, userId: u.id, role: invite.role }
         });
 
-        if (invite.projectId && invite.projectRole) {
+        // Re-checked here so invitations created before the org check existed cannot cross orgs
+        const project = invite.projectId
+          ? await tx.project.findFirst({ where: { id: invite.projectId, orgId: invite.orgId }, select: { id: true } })
+          : null;
+        if (project && invite.projectId && invite.projectRole) {
           await tx.projectMember.upsert({
             where: { projectId_userId: { projectId: invite.projectId, userId: u.id } },
             update: { role: invite.projectRole },

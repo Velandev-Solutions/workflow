@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { useSocketStore } from '../../store/socketStore';
 import { usePermissions } from '../../hooks/usePermissions';
-import { LayoutGrid, AlignLeft, BarChart2, Users, Settings, Sparkles, ClipboardCheck } from 'lucide-react';
+import { LayoutGrid, AlignLeft, BarChart2, Users, Settings, Sparkles, ClipboardCheck, CalendarCheck } from 'lucide-react';
 
 interface ProjectLayoutProps {
   children: ReactNode;
@@ -34,6 +34,7 @@ export default function ProjectLayout({ children }: ProjectLayoutProps) {
   const { canManageProject } = usePermissions({ projectId });
 
   const navItems = [
+    { path: `/projects/${projectId}/daily`, label: 'Daily', icon: CalendarCheck },
     { path: `/projects/${projectId}/board`, label: 'Board', icon: LayoutGrid },
     { path: `/projects/${projectId}/backlog`, label: 'Backlog', icon: AlignLeft },
     { path: `/projects/${projectId}/test-cases`, label: 'Test Cases', icon: ClipboardCheck },

@@ -10,7 +10,7 @@ interface Column {
   issues: any[];
 }
 
-export function KanbanColumn({ column, onAddIssue, dragDisabled = false }: { column: Column; onAddIssue?: () => void; dragDisabled?: boolean }) {
+export function KanbanColumn({ column, onAddIssue, canDrag = () => true }: { column: Column; onAddIssue?: () => void; canDrag?: (issue: any) => boolean }) {
   return (
     <div className="flex flex-col w-72 flex-shrink-0">
       <div className="flex items-center justify-between px-3 py-2 mb-2">
@@ -42,7 +42,7 @@ export function KanbanColumn({ column, onAddIssue, dragDisabled = false }: { col
             }`}
           >
             {column.issues.map((issue: any, index: number) => (
-              <Draggable key={issue.id} draggableId={issue.id} index={index} isDragDisabled={dragDisabled}>
+              <Draggable key={issue.id} draggableId={issue.id} index={index} isDragDisabled={!canDrag(issue)}>
                 {(dragProvided, dragSnapshot) => (
                   <div
                     ref={dragProvided.innerRef}

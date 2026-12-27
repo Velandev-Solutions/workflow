@@ -7,16 +7,20 @@ interface SocketState {
   socket: Socket | null;
   isConnected: boolean;
   currentProjectId: string | null;
+  inDispatch: boolean;
   connect: () => void;
   disconnect: () => void;
   joinProject: (projectId: string) => void;
   leaveProject: (projectId: string) => void;
+  joinDispatch: () => void;
+  leaveDispatch: () => void;
 }
 
 export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
   isConnected: false,
   currentProjectId: null,
+  inDispatch: false,
   connect: () => {
     if (get().socket) return;
 
@@ -37,6 +41,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       // Reconnects drop server-side room membership — rejoin whatever project is open
       const projectId = get().currentProjectId;
       if (projectId) socket.emit('join_project', projectId);
+      if (get().inDispatch) socket.emit('join_dispatch');
     });
 
     socket.on('disconnect', () => {
@@ -72,10 +77,22 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       queryClient.invalidateQueries({ queryKey: ['planner-run'] });
     });
     socket.on('plan:applied', () => {
-      for (const key of ['board', 'backlog-issues', 'sprints', 'test-cases', 'test-summary', 'planner-runs', 'planner-run']) {
+      for (const key of ['board', 'backlog-issues', 'sprints', 'test-cases', 'test-summary', 'planner-runs', 'planner-run', 'daily-dispatch', 'my-day']) {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
     });
+
+    // Daily workforce dispatch & availability live sync
+    const invalidateDaily = () => {
+      queryClient.invalidateQueries({ queryKey: ['daily-dispatch'] });
+      queryClient.invalidateQueries({ queryKey: ['my-day'] });
+      queryClient.invalidateQueries({ queryKey: ['availability-grid'] });
+    };
+    socket.on('daily:updated', invalidateDaily);
+    socket.on('daily:published', invalidateDaily);
+    socket.on('daily:availability_updated', invalidateDaily);
+    socket.on('daily:blocked', invalidateDaily);
+    socket.on('daily:standup_updated', invalidateDaily);
 
     set({ socket });
   },
@@ -83,7 +100,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     const socket = get().socket;
     if (socket) {
       socket.disconnect();
-      set({ socket: null, isConnected: false, currentProjectId: null });
+      set({ socket: null, isConnected: false, currentProjectId: null, inDispatch: false });
     }
   },
   joinProject: (projectId: string) => {
@@ -94,5 +111,13 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     const socket = get().socket;
     socket?.emit('leave_project', projectId);
     if (get().currentProjectId === projectId) set({ currentProjectId: null });
+  },
+  joinDispatch: () => {
+    set({ inDispatch: true });
+    get().socket?.emit('join_dispatch');
+  },
+  leaveDispatch: () => {
+    set({ inDispatch: false });
+    get().socket?.emit('leave_dispatch');
   }
 }));

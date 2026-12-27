@@ -156,7 +156,7 @@ export default function TestCases() {
                       key={tc.id}
                       tc={tc}
                       canRun={canEdit}
-                      canEdit={canEdit}
+                      canEdit={canDelete}
                       canDelete={canDelete}
                       onEdit={setEditing}
                       onDelete={setDeleting}

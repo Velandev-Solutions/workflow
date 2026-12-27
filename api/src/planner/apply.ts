@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { PrismaClient } from '@prisma/client';
-import type { Plan, PlanIssue } from './schema';
+import { storyRefsWithTasks, type Plan, type PlanIssue } from './schema';
+import { toDetailColumns } from '../schemas/taskDetails';
 
 /**
  * Writes an approved plan into the project: sprints, epics, issues, dependency links and
@@ -26,6 +27,12 @@ export interface ApplyOptions {
   /** issue ref → userId | null (already merged: Claude-suggested + manager overrides) */
   assignments: Record<string, string | null>;
   excludedRefs: string[];
+  /** When true, stamp scheduledDate using opts.startDate + issue.dayOffset */
+  scheduleDaily?: boolean;
+  /** Source stored on created issues (builtin_ai, remote_ai) */
+  assignmentSource?: 'builtin_ai' | 'remote_ai';
+  /** Brief screenshot ids in the order the plan numbers them (1-based) */
+  screenshotIds?: string[];
 }
 
 export interface ApplyResult {
@@ -44,9 +51,6 @@ const DAY_MS = 86_400_000;
 
 export function composeDescription(issue: PlanIssue): string {
   const parts = [issue.description.trim()];
-  if (issue.acceptanceCriteria.length) {
-    parts.push('## Acceptance criteria', issue.acceptanceCriteria.map((c) => `- [ ] ${c}`).join('\n'));
-  }
   if (issue.designNotes.trim()) parts.push('## Design notes', issue.designNotes.trim());
   return parts.join('\n\n');
 }
@@ -62,6 +66,7 @@ export async function applyPlan(db: PrismaClient, plan: Plan, opts: ApplyOptions
   const usedEpicRefs = new Set(issues.map((i) => i.epicRef).filter((r): r is string => r !== null));
   const epics = plan.epics.filter((e) => usedEpicRefs.has(e.ref));
   const keptRefs = new Set(issues.map((i) => i.ref));
+  const storyRefs = storyRefsWithTasks(issues);
 
   return db.$transaction(
     async (tx) => {
@@ -132,27 +137,41 @@ export async function applyPlan(db: PrismaClient, plan: Plan, opts: ApplyOptions
       if (epicRows.length) await tx.issue.createMany({ data: epicRows });
 
       // Issues
-      const issueIds = new Map<string, string>();
+      const issueIds = new Map<string, string>(issues.map((i) => [i.ref, randomUUID()]));
       const perAssignee: ApplyResult['perAssignee'] = {};
       const issueRows = issues.map((i) => {
-        const id = randomUUID();
-        issueIds.set(i.ref, id);
+        const id = issueIds.get(i.ref)!;
+        const isStory = storyRefs.has(i.ref);
         const assigneeId = opts.assignments[i.ref] ?? null;
         if (assigneeId) {
           const a = (perAssignee[assigneeId] ??= { issues: 0, points: 0 });
           a.issues += 1;
-          a.points += i.storyPoints;
+          a.points += isStory ? 0 : i.storyPoints;
         }
+        const parentRef = i.storyRef && keptRefs.has(i.storyRef) ? i.storyRef : null;
         return {
+          ...toDetailColumns(i),
+          referenceScreenshotIds: JSON.stringify((i.screenNumbers ?? []).map((n) => opts.screenshotIds?.[n - 1]).filter(Boolean)),
           id, projectId: opts.projectId, issueNumber: ++counter, title: i.title,
           description: composeDescription(i), type: i.type, priority: i.priority, statusId: todo!.id,
           assigneeId, reporterId: opts.actorId,
           sprintId: i.sprintRef ? sprintIds.get(i.sprintRef) ?? null : null,
-          parentId: i.epicRef ? epicIds.get(i.epicRef) ?? null : null,
-          storyPoints: i.storyPoints,
+          parentId: parentRef ? issueIds.get(parentRef)! : i.epicRef ? epicIds.get(i.epicRef) ?? null : null,
+          storyPoints: isStory ? null : i.storyPoints,
+          estimatedHours: isStory ? null : i.estimatedHours ?? (i.storyPoints <= 1 ? 2 : i.storyPoints <= 2 ? 4 : i.storyPoints <= 3 ? 6 : 8),
+          requiredSkill: isStory ? null : i.requiredRole || null,
+          assignmentSource: opts.assignmentSource ?? 'builtin_ai',
+          scheduledDate:
+            opts.scheduleDaily && !isStory && i.dayOffset != null
+              ? new Date(opts.startDate.getTime() + i.dayOffset * DAY_MS).toISOString().slice(0, 10)
+              : null,
         };
       });
-      await tx.issue.createMany({ data: issueRows });
+      // Stories first: their tasks point at them
+      const storyIds = new Set([...storyRefs].map((r) => issueIds.get(r)));
+      const [stories, rest] = [issueRows.filter((r) => storyIds.has(r.id)), issueRows.filter((r) => !storyIds.has(r.id))];
+      if (stories.length) await tx.issue.createMany({ data: stories });
+      if (rest.length) await tx.issue.createMany({ data: rest });
 
       // Dependencies: the prerequisite "blocks" the dependent issue
       const linkRows = issues.flatMap((i) =>

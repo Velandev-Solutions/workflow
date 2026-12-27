@@ -1,10 +1,21 @@
+import type { Endpoint } from '../taskDetails';
+
 export const SKILL_OPTIONS = ['frontend', 'backend', 'fullstack', 'design', 'qa', 'devops', 'mobile', 'data'] as const;
+
+export interface ReferenceUiUrl {
+  label: string;
+  url: string;
+  notes?: string;
+}
 
 export interface BriefData {
   id: string;
   repoUrl: string | null;
   prompt: string;
   workDescription: string | null;
+  functionality: string | null;
+  referenceUiUrls: ReferenceUiUrl[];
+  planningMode: 'sprint' | 'daily' | 'both' | string;
   sprintLengthDays: number;
   maxSprints: number;
 }
@@ -36,6 +47,14 @@ export interface PlanTestCase {
 export interface PlanIssue {
   ref: string;
   epicRef: string | null;
+  storyRef?: string | null;
+  userStory?: string | null;
+  uiScreenUrl?: string | null;
+  prompt?: string | null;
+  endpoints?: Endpoint[];
+  instructions?: string | null;
+  repoUrl?: string | null;
+  pushRepoUrl?: string | null;
   sprintRef: string | null;
   type: string;
   title: string;
@@ -44,6 +63,8 @@ export interface PlanIssue {
   designNotes: string;
   priority: string;
   storyPoints: number;
+  estimatedHours?: number;
+  dayOffset?: number | null;
   requiredRole: string;
   dependsOn: string[];
   testCases: PlanTestCase[];
@@ -64,6 +85,8 @@ export interface RunSummary {
   id: string;
   status: RunStatus;
   model: string;
+  source?: string;
+  sourceLabel?: string | null;
   error: string | null;
   createdAt: string;
   appliedAt: string | null;
@@ -75,6 +98,8 @@ export interface RunDetail {
   id: string;
   status: RunStatus;
   model: string;
+  source?: string;
+  sourceLabel?: string | null;
   error: string | null;
   createdAt: string;
   appliedAt: string | null;

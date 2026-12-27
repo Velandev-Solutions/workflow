@@ -1,10 +1,64 @@
+import fs from 'fs/promises';
+import path from 'path';
 import { Response } from 'express';
+import { config } from '../config';
 import { prisma } from '../server';
 import { AuthRequest } from '../middleware/authenticate';
 import { IssueService } from '../services/IssueService';
 import { NotificationService } from '../services/NotificationService';
-import { resolveProjectRole } from '../middleware/projectAccess';
+import { resolveProjectRole, hasMinRole, visibleProjects } from '../middleware/projectAccess';
+import { route, HttpError } from '../utils/http';
+import { Criterion, Endpoint, parseList } from '../schemas/taskDetails';
+import { MAX_SCREENSHOTS, sendImage, storeImages } from './planner.controller';
 import { io } from '../server';
+
+const screenDir = (issueId: string) => path.join(config.uploadDir, 'issues', issueId);
+
+/** What an employee may change on a task somebody else gave them. */
+const WORKER_FIELDS = new Set(['endpoints', 'acceptanceCriteria', 'blockedReason']);
+
+/** Employees keep to their own work: they can't hand out tasks or rewrite what they were asked to do. */
+async function assertEmployeeEdit(req: AuthRequest) {
+  const { assigneeId, sprintId, ...rest } = req.body;
+  if ((assigneeId && assigneeId !== req.user!.id) || sprintId) {
+    throw new HttpError(403, 'MANAGER_ONLY', 'Only the MD or a project manager can assign work or plan sprints');
+  }
+  if (!req.params.id) return; // creating their own task
+
+  const issue = await prisma.issue.findUniqueOrThrow({
+    where: { id: req.params.id }, select: { reporterId: true, assigneeId: true, acceptanceCriteria: true },
+  });
+  if (assigneeId !== undefined && assigneeId !== issue.assigneeId && issue.reporterId !== req.user!.id) {
+    throw new HttpError(403, 'MANAGER_ONLY', 'Only the MD or a project manager can assign work');
+  }
+  if (issue.reporterId === req.user!.id) return;
+  if (Object.keys(rest).some((k) => !WORKER_FIELDS.has(k))) {
+    throw new HttpError(403, 'MANAGER_ONLY', 'Only the MD or a project manager can change this part of the task');
+  }
+  if (rest.acceptanceCriteria) {
+    const texts = (list: any[]) => JSON.stringify(list.map((c) => c.text ?? c));
+    if (texts(rest.acceptanceCriteria) !== texts(parseList<Criterion>(issue.acceptanceCriteria))) {
+      throw new HttpError(403, 'MANAGER_ONLY', 'You can tick the checklist, but only a manager can change it');
+    }
+  }
+}
+
+function sendError(res: Response, err: any) {
+  const known = err instanceof HttpError;
+  res.status(known ? err.status : 500).json({ error: { code: known ? err.code : 'SERVER_ERROR', message: err.message } });
+}
+
+const PERSON = { select: { id: true, name: true, avatarUrl: true } } as const;
+const SCREENS = { select: { id: true, issueId: true, filename: true, uploaderId: true }, orderBy: { createdAt: 'asc' } } as const;
+/** Enough of a linked task to work against it: who has it, its endpoints and its test results. */
+const LINKED = {
+  select: {
+    id: true, issueNumber: true, title: true, requiredSkill: true, endpoints: true, backendReadyAt: true,
+    status: true, assignee: PERSON,
+    testCases: { select: { id: true, title: true, status: true, expectedResult: true }, orderBy: { createdAt: 'asc' } },
+  },
+} as const;
+const linkedView = <T extends { endpoints: string }>(i: T) => ({ ...i, endpoints: parseList<Endpoint>(i.endpoints) });
 
 export class IssuesController {
   static async list(req: AuthRequest, res: Response) {
@@ -18,8 +72,8 @@ export class IssuesController {
         }
         where.projectId = String(req.query.projectId);
       } else {
-        // No filter — only issues from projects the user belongs to
-        where.project = { members: { some: { userId: req.user!.id } } };
+        // No filter — only issues from projects the user can see
+        where.project = visibleProjects(req.user!.id);
       }
       if (req.query.assigneeId) {
         where.assigneeId = req.query.assigneeId === 'me' ? req.user!.id : String(req.query.assigneeId);
@@ -30,6 +84,9 @@ export class IssuesController {
       if (req.query.sprintId) {
         where.sprintId = req.query.sprintId === 'none' ? null : String(req.query.sprintId);
       }
+      if (req.query.scheduledDate) {
+        where.scheduledDate = req.query.scheduledDate === 'none' ? null : String(req.query.scheduledDate);
+      }
       const page = Math.max(1, parseInt(String(req.query.page || '1')) || 1);
       const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50')) || 50));
       const [issues, total] = await Promise.all([
@@ -37,6 +94,7 @@ export class IssuesController {
           where,
           include: {
             status: true,
+            project: { select: { id: true, name: true, key: true, color: true } },
             assignee: { select: { id: true, name: true, avatarUrl: true, email: true } },
             reporter: { select: { id: true, name: true, avatarUrl: true } },
             labels: { include: { label: true } },
@@ -57,13 +115,63 @@ export class IssuesController {
 
   static async create(req: AuthRequest, res: Response) {
     try {
+      if (!hasMinRole(req.projectRole, 'manager')) await assertEmployeeEdit(req);
       // IssueService emits the socket event and assignment notification
       const issue = await IssueService.createIssue(req.body.projectId, req.user!.id, req.body);
       res.status(201).json({ data: issue });
     } catch (err: any) {
-      res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
+      sendError(res, err);
     }
   }
+
+  static createFeature = route(async (req, res) => {
+    res.status(201).json({ data: await IssueService.createFeature(req.body.projectId, req.user!.id, req.body) });
+  });
+
+  static setBackendReady = route(async (req, res) => {
+    const issue = await IssueService.setBackendReady(req.params.id, req.user!.id, req.body?.ready !== false);
+    res.json({ data: { backendReadyAt: issue.backendReadyAt } });
+  });
+
+  static addScreens = route(async (req, res) => {
+    const issueId = req.params.id;
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    if ((await prisma.issueAttachment.count({ where: { issueId } })) + files.length > MAX_SCREENSHOTS) {
+      throw new HttpError(400, 'TOO_MANY_FILES', `A task can have at most ${MAX_SCREENSHOTS} images.`);
+    }
+    const created = [];
+    for (const image of await storeImages(screenDir(issueId), files)) {
+      created.push(await prisma.issueAttachment.create({
+        data: {
+          issueId, uploaderId: req.user!.id, filename: image.filename, fileUrl: image.storedName,
+          fileSize: image.size, mimeType: image.mimeType,
+        },
+        select: SCREENS.select,
+      }));
+    }
+    res.status(201).json({ data: created });
+  });
+
+  private static async findScreen(req: AuthRequest) {
+    const screen = await prisma.issueAttachment.findFirst({ where: { id: req.params.screenId, issueId: req.params.id } });
+    if (!screen) throw new HttpError(404, 'NOT_FOUND', 'Image not found');
+    return screen;
+  }
+
+  static getScreen = route(async (req, res) => {
+    const screen = await IssuesController.findScreen(req);
+    sendImage(res, path.join(screenDir(screen.issueId), screen.fileUrl), screen.mimeType);
+  });
+
+  static deleteScreen = route(async (req, res) => {
+    const screen = await IssuesController.findScreen(req);
+    if (screen.uploaderId !== req.user!.id && !hasMinRole(req.projectRole, 'manager')) {
+      throw new HttpError(403, 'FORBIDDEN', 'You can only remove images you added');
+    }
+    await prisma.issueAttachment.delete({ where: { id: screen.id } });
+    await fs.unlink(path.join(screenDir(screen.issueId), screen.fileUrl)).catch(() => {});
+    res.json({ data: { success: true } });
+  });
 
   static async get(req: AuthRequest, res: Response) {
     try {
@@ -74,7 +182,18 @@ export class IssuesController {
           assignee: { select: { id: true, name: true, avatarUrl: true, email: true } },
           reporter: { select: { id: true, name: true, avatarUrl: true } },
           sprint: true,
-          project: { select: { id: true, name: true, key: true } },
+          project: { select: { id: true, name: true, key: true, brief: {
+            select: { repoUrl: true, screenshots: { select: { id: true, filename: true, caption: true } } }
+          } } },
+          parent: {
+            select: {
+              id: true, issueNumber: true, title: true, type: true, userStory: true, acceptanceCriteria: true,
+              uiScreenUrl: true, attachments: SCREENS
+            }
+          },
+          attachments: SCREENS,
+          links: { where: { linkType: 'blocks' }, select: { targetIssue: LINKED } },
+          linkedFrom: { where: { linkType: 'blocks' }, select: { sourceIssue: LINKED } },
           labels: { include: { label: true } },
           comments: {
             include: { author: { select: { id: true, name: true, avatarUrl: true } } },
@@ -84,12 +203,27 @@ export class IssuesController {
             include: { user: { select: { id: true, name: true, avatarUrl: true } } },
             orderBy: { createdAt: 'desc' }
           },
-          subtasks: { include: { status: true, assignee: { select: { id: true, name: true, avatarUrl: true } } } },
+          subtasks: { ...LINKED, orderBy: { issueNumber: 'asc' } },
           _count: { select: { comments: true, attachments: true } }
         }
       });
       if (!issue) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Issue not found' } });
-      res.json({ data: issue });
+      const { links, linkedFrom, parent, project: { brief, ...project }, ...rest } = issue;
+      const shotIds = new Set(parseList<string>(issue.referenceScreenshotIds));
+      res.json({
+        data: {
+          ...rest,
+          project,
+          acceptanceCriteria: parseList<Criterion>(issue.acceptanceCriteria),
+          endpoints: parseList<Endpoint>(issue.endpoints),
+          projectRepoUrl: brief?.repoUrl ?? null,
+          briefScreens: (brief?.screenshots ?? []).filter((s) => shotIds.has(s.id)),
+          parent: parent && { ...parent, acceptanceCriteria: parseList<Criterion>(parent.acceptanceCriteria) },
+          subtasks: issue.subtasks.map(linkedView),
+          waitingFor: linkedFrom.map((l) => linkedView(l.sourceIssue)),
+          neededBy: links.map((l) => linkedView(l.targetIssue)),
+        }
+      });
     } catch (err: any) {
       res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
     }
@@ -97,11 +231,12 @@ export class IssuesController {
 
   static async update(req: AuthRequest, res: Response) {
     try {
+      if (!hasMinRole(req.projectRole, 'manager')) await assertEmployeeEdit(req);
       // IssueService emits the socket event and assignment notification
       const issue = await IssueService.updateIssue(req.params.id, req.body, req.user!.id);
       res.json({ data: issue });
     } catch (err: any) {
-      res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
+      sendError(res, err);
     }
   }
 
@@ -119,6 +254,7 @@ export class IssuesController {
         where: { OR: [{ sourceIssueId: req.params.id }, { targetIssueId: req.params.id }] }
       });
       await prisma.issue.delete({ where: { id: req.params.id } });
+      await fs.rm(screenDir(issue.id), { recursive: true, force: true }).catch(() => {});
       res.json({ data: { success: true } });
     } catch (err: any) {
       res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
@@ -127,11 +263,18 @@ export class IssuesController {
 
   static async updateStatus(req: AuthRequest, res: Response) {
     try {
+      if (!hasMinRole(req.projectRole, 'manager')) {
+        // The manager checks the results of a story's tasks and closes it
+        const closingStory = await prisma.issue.count({
+          where: { id: req.params.id, subtasks: { some: {} }, project: { statuses: { some: { id: req.body.statusId, category: 'done' } } } }
+        });
+        if (closingStory) throw new HttpError(403, 'MANAGER_ONLY', 'Only the MD or a project manager can mark a story done');
+      }
       // IssueService validates the status, stamps timestamps, notifies the reporter
       const issue = await IssueService.updateStatus(req.params.id, req.body.statusId, req.user!.id);
       res.json({ data: issue });
     } catch (err: any) {
-      res.status(500).json({ error: { code: 'SERVER_ERROR', message: err.message } });
+      sendError(res, err);
     }
   }
 
@@ -200,8 +343,13 @@ export class IssuesController {
 
   static async addLabel(req: AuthRequest, res: Response) {
     try {
+      const label = await prisma.label.findFirst({
+        where: { id: String(req.body.labelId), project: { issues: { some: { id: req.params.id } } } },
+        select: { id: true }
+      });
+      if (!label) return res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Label does not belong to this project' } });
       await prisma.issueLabel.create({
-        data: { issueId: req.params.id, labelId: req.body.labelId }
+        data: { issueId: req.params.id, labelId: label.id }
       });
       res.status(201).json({ data: { success: true } });
     } catch (err: any) {

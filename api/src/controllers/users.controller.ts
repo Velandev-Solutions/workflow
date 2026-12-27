@@ -141,6 +141,15 @@ export class UsersController {
       const actorOrgMember = await prisma.orgMember.findFirst({ where: { userId: req.user!.id } });
       if (!actorOrgMember) return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Not in org' } });
 
+      const target = await prisma.orgMember.findUnique({
+        where: { orgId_userId: { orgId: actorOrgMember.orgId, userId: req.params.userId } }
+      });
+      if (!target) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found in org' } });
+      // Only an MD can make someone an MD, or change one
+      if (actorOrgMember.role !== 'owner' && (role === 'owner' || target.role === 'owner')) {
+        return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only an MD can change who is an MD' } });
+      }
+
       const updated = await prisma.orgMember.update({
         where: { orgId_userId: { orgId: actorOrgMember.orgId, userId: req.params.userId } },
         data: { role }
@@ -187,6 +196,12 @@ export class UsersController {
 
       const actorMember = await prisma.orgMember.findFirst({ where: { userId: req.user!.id } });
       if (!actorMember) return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Not in an org' } });
+      if (!['owner', 'admin', 'member'].includes(role)) {
+        return res.status(400).json({ error: { code: 'INVALID_ROLE', message: 'Unknown role' } });
+      }
+      if (role === 'owner' && actorMember.role !== 'owner') {
+        return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only an MD can add another MD' } });
+      }
 
       const existing = await prisma.user.findUnique({ where: { email } });
       if (existing) {

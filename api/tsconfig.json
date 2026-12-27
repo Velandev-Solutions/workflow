@@ -9,5 +9,7 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*", "prisma/**/*", "../../packages/types/**/*"]
+  "include": ["src/**/*"],
+  // Unfinished refactor: not used by the server, and needs database tables that do not exist yet
+  "exclude": ["src/modules", "src/shared"]
 }
