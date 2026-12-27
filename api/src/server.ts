@@ -27,6 +27,8 @@ import { projectTestCaseRoutes, testCaseRoutes } from './routes/testcases.routes
 import { errorHandler } from './middleware/errorHandler';
 
 const app = express();
+// Behind nginx on the same machine: use the visitor's own address, so login limits are per person, not shared
+app.set('trust proxy', 'loopback');
 const server = http.createServer(app);
 
 const isDev = process.env.NODE_ENV !== 'production';

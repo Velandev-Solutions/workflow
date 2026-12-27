@@ -134,3 +134,15 @@ describe('assignees must be on the project', () => {
     expect(made.assigneeId).toBeNull();
   });
 });
+
+describe('login attempts', () => {
+  it('are counted per visitor behind nginx, not shared by the whole company', async () => {
+    const { port } = srv.server.address() as import('net').AddressInfo;
+    const left = async (visitor: string) => (await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': visitor }, body: '{}',
+    })).headers.get('ratelimit-remaining');
+    expect([await left('203.0.113.1'), await left('203.0.113.1'), await left('203.0.113.2')]).toEqual(['49', '48', '49']);
+    // A made-up address in front of the one nginx adds does not give a fresh limit
+    expect(await left('198.51.100.9, 203.0.113.1')).toBe('47');
+  });
+});
