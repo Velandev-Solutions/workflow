@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "flowdesk": {
+      "command": "node",
+      "args": ["api/dist/mcp/server.js"],
+      "env": {
+        "FLOWDESK_API_URL": "${FLOWDESK_API_URL:-http://localhost:3001/api/v1}",
+        "FLOWDESK_API_TOKEN": "${FLOWDESK_API_TOKEN:-}"
+      }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { call, id, srv } from './apiHarness';
+import { call, callWithToken, id, srv } from './apiHarness';
 import { makeIssue, makePlan } from './fixtures';
 
 /** One feature, start to finish, as the MD (owner), a project manager (pm) and employees (dev = backend, ui). */
@@ -175,6 +175,62 @@ describe('links and images', () => {
     expect((await fetch(`${url}/${shot.id}/file`, { headers: headers('stranger') })).status).toBe(403);
     expect((await call('ui', 'DELETE', `/issues/${uiTask}/screens/${shot.id}`)).status).toBe(403);
     expect((await call('pm', 'DELETE', `/issues/${uiTask}/screens/${shot.id}`)).status).toBe(200);
+  });
+});
+
+describe('everyone works on the board through their own AI', () => {
+  let as: (who: string, method: string, url: string, body?: unknown) => ReturnType<typeof call>;
+  let mine: string, theirs: string;
+
+  beforeAll(async () => {
+    const tokens: Record<string, string> = {};
+    for (const who of ['ui', 'pm', 'outsider', 'viewer']) {
+      const r = await call(who, 'POST', '/tokens', { name: 'My AI', scopes: ['tasks:read', 'tasks:write'] });
+      expect(r.status).toBe(201);
+      tokens[who] = r.body.data.token;
+    }
+    as = (who, method, url, body) => callWithToken(tokens[who], method, `/ai-bridge${url}`, body);
+    const make = async (assigneeId: string) => {
+      const r = await call('pm', 'POST', '/issues', { projectId: id.OUR, title: 'Job', assigneeId, acceptanceCriteria: ['Works'], testCases: [TEST] });
+      return `OUR-${r.body.data.issueNumber}`;
+    };
+    mine = await make(id.ui);
+    theirs = await make(id.dev);
+  });
+
+  it('shows an employee the board of their projects only', async () => {
+    const board = (await as('ui', 'GET', '/tasks')).body.data;
+    expect(board.projects.map((p: any) => p.key)).toEqual(['OUR']);
+    expect(board.tasks.map((t: any) => t.task)).toEqual(expect.arrayContaining([mine, theirs]));
+    const own = (await as('ui', 'GET', '/tasks?mine=true')).body.data.tasks;
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((t: any) => t.mine)).toBe(true);
+    expect((await as('outsider', 'GET', '/tasks')).body.data).toMatchObject({ projects: [], tasks: [] });
+    expect((await as('outsider', 'GET', `/tasks/${mine}`)).status).toBe(404);
+    expect((await as('ui', 'GET', '/tasks?project=THR')).status).toBe(404);
+  });
+
+  it('gets the details, records the test and closes their own task', async () => {
+    expect((await as('ui', 'GET', `/tasks/${mine.toLowerCase()}`)).body.data.acceptanceCriteria).toEqual([{ text: 'Works', done: false }]);
+    const [test] = (await as('ui', 'GET', `/tasks/${mine}/test-cases`)).body.data;
+    expect((await as('ui', 'POST', `/test-cases/${test.id}/executions`, { status: 'passed' })).status).toBe(201);
+    expect((await as('ui', 'PUT', `/tasks/${mine}`, { acceptanceCriteria: [{ text: 'Works', done: true }] })).status).toBe(200);
+    expect((await as('ui', 'POST', `/tasks/${mine}/timelogs`, { hours: 1.5 })).status).toBe(201);
+    expect((await as('ui', 'POST', `/tasks/${mine}/comments`, { content: 'Finished' })).status).toBe(201);
+    expect((await as('ui', 'POST', `/tasks/${mine}/status`, { status: 'nowhere' })).body.error.message).toContain('To Do, Done');
+    expect((await as('ui', 'POST', `/tasks/${mine}/status`, { status: 'close' })).status).toBe(200);
+    expect((await as('ui', 'GET', `/tasks/${mine}`)).body.data).toMatchObject({ status: { name: 'Done' }, loggedHours: 1.5 });
+  });
+
+  it("cannot change someone else's task, hand out work, or go past the person's own role", async () => {
+    expect(code(await as('ui', 'POST', `/tasks/${theirs}/status`, { status: 'Done' }))).toEqual([403, 'NOT_YOUR_TASK']);
+    expect((await as('viewer', 'POST', `/tasks/${theirs}/status`, { status: 'Done' })).status).toBe(403);
+    expect((await as('pm', 'PUT', `/tasks/${theirs}`, { assigneeId: id.ui })).status).toBe(400);
+    expect((await as('ui', 'GET', '/context')).status).toBe(403);
+    expect((await call('ui', 'POST', '/tokens', { name: 'More', scopes: ['tasks:read', 'plans:import'] })).status).toBe(403);
+    // read-only connection
+    const read = (await call('ui', 'POST', '/tokens', { name: 'Reader', scopes: ['tasks:read'] })).body.data.token;
+    expect((await callWithToken(read, 'POST', `/ai-bridge/tasks/${mine}/status`, { status: 'To Do' })).status).toBe(403);
   });
 });
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import { toast } from '../Toast';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -162,9 +163,9 @@ export function BriefPanel({ projectId, data, generating, onGenerated }: Props) 
   return (
     <div className="space-y-4">
       {!aiConfigured && (
-        <div className="flex gap-3 p-4 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 text-sm text-amber-800 dark:text-amber-300">
-          <TriangleAlert size={18} className="flex-shrink-0 mt-0.5" />
-          <p>AI planning is not configured on this server. Ask an admin to set <code className="font-mono">ANTHROPIC_API_KEY</code> in the API environment. You can still save the brief.</p>
+        <div className="flex gap-3 p-4 rounded-xl border border-purple-200 bg-purple-50 dark:bg-purple-900/20 dark:border-purple-800 text-sm text-purple-900 dark:text-purple-200">
+          <Sparkles size={18} className="flex-shrink-0 mt-0.5" />
+          <p>Save the brief here, then ask Claude to plan this project. Claude sends the plan here through <Link to="/ai-connect" className="font-medium underline">AI Connect</Link>, and you approve it below. No API key is needed.</p>
         </div>
       )}
 
@@ -313,14 +314,14 @@ export function BriefPanel({ projectId, data, generating, onGenerated }: Props) 
         >
           {save.isPending ? 'Saving…' : 'Save brief'}
         </button>
-        <button
+        {aiConfigured && <button
           onClick={() => generate.mutate()}
           disabled={!canGenerate}
           className="px-4 py-2 text-sm font-medium bg-purple-600 hover:bg-purple-700 text-white rounded-lg disabled:opacity-50 flex items-center gap-1.5"
         >
           {generating || generate.isPending ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
           {generating ? 'Generating…' : 'Generate plan with Claude'}
-        </button>
+        </button>}
       </div>
 
       {showImport && (

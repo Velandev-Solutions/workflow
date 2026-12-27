@@ -4,7 +4,11 @@ import { config } from '../config';
 import { prisma } from '../server';
 import { hashToken } from '../utils/tokens';
 
+/** Everyone may give these to their AI: it then works on the board as that person, with that person's permissions. */
+export const TASK_SCOPES = ['tasks:read', 'tasks:write'] as const;
+
 export const API_TOKEN_SCOPES = [
+  ...TASK_SCOPES,
   'context:read',
   'projects:write',
   'plans:import',

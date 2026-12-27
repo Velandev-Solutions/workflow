@@ -75,7 +75,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
     ...(isManager ? [{ to: '/daily-dispatch', icon: LayoutList, label: 'Daily Dispatch' }] : []),
     { to: '/availability', icon: CalendarClock, label: 'Availability' },
     { to: '/projects', icon: FolderKanban, label: 'Projects' },
-    ...(isManager ? [{ to: '/ai-connect', icon: Bot, label: 'AI Connect' }] : []),
+    { to: '/ai-connect', icon: Bot, label: 'AI Connect' },
     { to: '/notifications', icon: Bell, label: 'Notifications', badge: unreadCount },
   ];
 

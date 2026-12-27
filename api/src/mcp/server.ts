@@ -1,10 +1,10 @@
 /**
  * FlowDesk MCP Server (stdio JSON-RPC 2.0, zero extra dependencies).
  *
- * Lets admins & managers connect Claude Desktop, Antigravity, Cursor, or any
- * MCP-compatible AI tool remotely to create IT projects (with brief,
- * functionality, and reference UI links), import AI plans, check team
- * availability, and assign daily work.
+ * Lets everyone connect Claude, Antigravity, Cursor, or any MCP-compatible AI
+ * tool to see the board, open their tasks and finish them. The MD and project
+ * managers can also create projects, send plans and suggest daily work.
+ * The token decides whose permissions apply.
  *
  * Environment variables:
  *   FLOWDESK_API_URL   e.g. http://localhost:3001/api/v1
@@ -15,7 +15,68 @@ import readline from 'readline';
 const API_URL = (process.env.FLOWDESK_API_URL || 'http://localhost:3001/api/v1').replace(/\/$/, '');
 const API_TOKEN = process.env.FLOWDESK_API_TOKEN || '';
 
+const TASK = { type: 'string', description: 'Task number such as FDA-12' };
 const TOOLS = [
+  {
+    name: 'get_board',
+    description: 'For everyone. The board: the signed-in person\'s projects with their status columns, and the tasks in them with status and assignee. Use mine=true for "what is my work?". Finished tasks are left out unless done=true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Project key such as FDA; all projects when empty' },
+        mine: { type: 'boolean', description: 'Only tasks assigned to the signed-in person' },
+        done: { type: 'boolean', description: 'Include finished tasks' },
+      },
+    },
+  },
+  {
+    name: 'get_task',
+    description: 'For everyone. Everything needed to do one task: user story, checklist, UI screen, prompt, endpoints (its own and those of the backend task it waits for), instructions, Git links, test cases with their ids, and comments.',
+    inputSchema: { type: 'object', required: ['task'], properties: { task: TASK } },
+  },
+  {
+    name: 'update_task',
+    description:
+      'Work on a task: tick its checklist, correct its endpoints, log hours, comment, report or clear a blocker, and move it to another status or close it (status "Done"). Employees can change only their own tasks. Close a task only when the person says it is finished, and tell them about unticked checks or test cases that have not passed first. Send only what changes.',
+    inputSchema: {
+      type: 'object',
+      required: ['task'],
+      properties: {
+        task: TASK,
+        status: { type: 'string', description: 'A status column of the project, or "Done" to close the task' },
+        checklist: {
+          type: 'array', description: 'The whole acceptanceCriteria list from get_task with "done" changed; keep every text as it is',
+          items: { type: 'object', required: ['text', 'done'], properties: { text: { type: 'string' }, done: { type: 'boolean' } } },
+        },
+        endpoints: {
+          type: 'array', description: 'The whole endpoint list; it replaces the old one and the backend must then be confirmed again',
+          items: {
+            type: 'object', required: ['method', 'path'],
+            properties: {
+              method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }, path: { type: 'string' },
+              description: { type: 'string' }, request: { type: 'string' }, response: { type: 'string' },
+            },
+          },
+        },
+        hoursSpent: { type: 'number', description: 'Hours to add to the time log' },
+        comment: { type: 'string' },
+        blockedReason: { type: 'string', description: 'What is blocking the work; the managers are told. Empty text clears it' },
+      },
+    },
+  },
+  {
+    name: 'confirm_backend_ready',
+    description: 'For the person with a backend task: confirm that its endpoints and test cases are final. The people waiting with UI tasks are told. ready=false takes it back.',
+    inputSchema: { type: 'object', required: ['task'], properties: { task: TASK, ready: { type: 'boolean', default: true } } },
+  },
+  {
+    name: 'record_test_result',
+    description: 'Record the result of a test case that was really run. Get testCaseId from get_task.',
+    inputSchema: {
+      type: 'object', required: ['testCaseId', 'result'],
+      properties: { testCaseId: { type: 'string' }, result: { type: 'string', enum: ['passed', 'failed', 'blocked'] }, notes: { type: 'string' } },
+    },
+  },
   {
     name: 'get_workspace_context',
     description: 'Fetch IT projects (with who is on each), all staff and their user ids, team members (skills, daily capacity, availability status), open blockers, and plan JSON schema.',
@@ -186,7 +247,7 @@ const TOOLS = [
 ];
 
 async function apiCall(method: string, path: string, body?: unknown) {
-  if (!API_TOKEN) throw new Error('FLOWDESK_API_TOKEN env var is not set');
+  if (!API_TOKEN) throw new Error('Not signed in to FlowDesk. Create a token on the AI Connect page and set it as FLOWDESK_API_TOKEN');
   const res = await fetch(`${API_URL}${path}`, {
     method,
     headers: {
@@ -203,8 +264,51 @@ async function apiCall(method: string, path: string, body?: unknown) {
   return json;
 }
 
+async function updateTask(args: Record<string, any>) {
+  const url = `/ai-bridge/tasks/${encodeURIComponent(args.task)}`;
+  const steps: Array<[string, string, string, unknown]> = [];
+  if (args.checklist || args.endpoints) steps.push(['details', 'PUT', url, { acceptanceCriteria: args.checklist, endpoints: args.endpoints }]);
+  if (args.hoursSpent) steps.push(['hours', 'POST', `${url}/timelogs`, { hours: args.hoursSpent }]);
+  if (args.comment) steps.push(['comment', 'POST', `${url}/comments`, { content: args.comment }]);
+  if (args.blockedReason !== undefined) steps.push(['blocker', 'POST', `${url}/block`, { reason: args.blockedReason }]);
+  if (args.status) steps.push(['status', 'POST', `${url}/status`, { status: args.status }]);
+  if (!steps.length) throw new Error('Nothing to change');
+  const saved: string[] = [];
+  for (const [label, method, path, body] of steps) {
+    try {
+      await apiCall(method, path, body);
+      saved.push(label);
+    } catch (err: any) {
+      throw new Error(`Could not save the ${label}: ${err.message}.${saved.length ? ` Already saved: ${saved.join(', ')}.` : ''}`);
+    }
+  }
+  return { data: { task: args.task, saved } };
+}
+
+async function getTask(task: string) {
+  const url = `/ai-bridge/tasks/${encodeURIComponent(task)}`;
+  const [issue, tests] = (await Promise.all([apiCall('GET', url), apiCall('GET', `${url}/test-cases`)])) as any[];
+  const { history, ...rest } = issue.data;
+  return { data: { ...rest, repoUrl: rest.repoUrl || rest.projectRepoUrl, testCases: tests.data } };
+}
+
 async function callTool(name: string, args: Record<string, any>) {
   switch (name) {
+    case 'get_board': {
+      const p = new URLSearchParams();
+      if (args.project) p.set('project', String(args.project));
+      if (args.mine) p.set('mine', 'true');
+      if (args.done) p.set('done', 'true');
+      return apiCall('GET', `/ai-bridge/tasks?${p}`);
+    }
+    case 'get_task':
+      return getTask(String(args.task));
+    case 'update_task':
+      return updateTask(args);
+    case 'confirm_backend_ready':
+      return apiCall('POST', `/ai-bridge/tasks/${encodeURIComponent(args.task)}/backend-ready`, { ready: args.ready !== false });
+    case 'record_test_result':
+      return apiCall('POST', `/ai-bridge/test-cases/${encodeURIComponent(args.testCaseId)}/executions`, { status: args.result, notes: args.notes });
     case 'get_workspace_context': {
       const q = args.date ? `?date=${encodeURIComponent(args.date)}` : '';
       return apiCall('GET', `/ai-bridge/context${q}`);

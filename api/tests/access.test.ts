@@ -1,7 +1,38 @@
 import { describe, it, expect } from 'vitest';
-import { call, id, srv } from './apiHarness';
+import { call, callWithToken, id, srv } from './apiHarness';
 
 /** One company must never reach another company's project, and work can only go to people on the project. */
+
+describe('Claude connection (MCP token)', () => {
+  const use = (token: string, method: string, url: string, body?: unknown) => callWithToken(token, method, url, body).then(r => r.status);
+  const create = async (who: string, scopes: string[]) => (await call(who, 'POST', '/tokens', { name: 'Claude', scopes })).body.data;
+
+  it('needs a valid token', async () => {
+    const t = await create('owner', ['context:read']);
+    expect(await use(t.token, 'GET', '/ai-bridge/context')).toBe(200);
+    expect(await use('', 'GET', '/ai-bridge/context')).toBe(401);
+    expect(await use('fd_live_wrong', 'GET', '/ai-bridge/context')).toBe(401);
+    // only what was ticked, and never the rest of the app
+    expect(await use(t.token, 'POST', '/ai-bridge/daily/assign', {})).toBe(403);
+    expect(await use(t.token, 'GET', '/projects')).toBe(401);
+
+    await srv.prisma.apiToken.update({ where: { id: t.id }, data: { expiresAt: new Date(0) } });
+    expect(await use(t.token, 'GET', '/ai-bridge/context')).toBe(401);
+    await srv.prisma.apiToken.update({ where: { id: t.id }, data: { expiresAt: null } });
+    expect((await call('owner', 'DELETE', `/tokens/${t.id}`)).status).toBe(200);
+    expect(await use(t.token, 'GET', '/ai-bridge/context')).toBe(401);
+  });
+
+  it('lets only the MD and project managers plan, and stops when they lose the role', async () => {
+    expect((await call('dev', 'POST', '/tokens', { name: 'Claude', scopes: ['context:read'] })).status).toBe(403);
+    const membership = { projectId_userId: { projectId: id.OUR, userId: id.dev } };
+    await srv.prisma.projectMember.update({ where: membership, data: { role: 'manager' } });
+    const t = await create('dev', ['context:read']);
+    expect(await use(t.token, 'GET', '/ai-bridge/context')).toBe(200);
+    await srv.prisma.projectMember.update({ where: membership, data: { role: 'member' } });
+    expect(await use(t.token, 'GET', '/ai-bridge/context')).toBe(403);
+  });
+});
 
 describe('another company', () => {
   it.each([

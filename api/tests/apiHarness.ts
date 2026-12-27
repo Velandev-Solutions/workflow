@@ -22,7 +22,10 @@ let base: string;
 export const id: Record<string, string> = {};
 
 export async function call(as: string, method: string, url: string, body?: unknown) {
-  const token = jwt.sign({ userId: id[as] }, secret);
+  return callWithToken(jwt.sign({ userId: id[as] }, secret), method, url, body);
+}
+
+export async function callWithToken(token: string, method: string, url: string, body?: unknown) {
   const res = await fetch(base + url, {
     method,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

@@ -6,6 +6,8 @@ import { apiError } from '../components/planner/types';
 import { Copy, KeyRound, Plus, Terminal, Trash2, Check, Bot } from 'lucide-react';
 
 const SCOPE_LABELS: Record<string, string> = {
+  'tasks:read': 'See the board and open tasks',
+  'tasks:write': 'Update and close tasks, tick checks, log time, comment, record test results',
   'context:read': 'Read projects, team skills, availability & blockers',
   'projects:write': 'Create projects, add staff to them, briefs & reference UI screenshots',
   'plans:import': 'Import AI-generated plans into review drafts',
@@ -16,7 +18,7 @@ const SCOPE_LABELS: Record<string, string> = {
 export default function AiConnect() {
   const qc = useQueryClient();
   const [name, setName] = useState('');
-  const [scopes, setScopes] = useState<string[]>(['context:read', 'projects:write', 'plans:import', 'daily:assign']);
+  const [chosen, setChosen] = useState<string[] | null>(null);
   const [expiresInDays, setExpiresInDays] = useState('90');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -25,6 +27,11 @@ export default function AiConnect() {
     queryKey: ['api-tokens'],
     queryFn: () => api.get('/tokens').then(r => r.data),
   });
+
+  // Employees may only be offered the task permissions; the server says which apply
+  const available: string[] = data?.meta?.availableScopes ?? [];
+  const canPlan = available.includes('plans:import');
+  const scopes = chosen ?? available.filter(s => s !== 'daily:publish');
 
   const create = useMutation({
     mutationFn: () =>
@@ -52,7 +59,7 @@ export default function AiConnect() {
   });
 
   const toggleScope = (s: string) =>
-    setScopes(prev => (prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]));
+    setChosen(scopes.includes(s) ? scopes.filter(x => x !== s) : [...scopes, s]);
 
   const copy = async (text: string, key: string) => {
     await navigator.clipboard.writeText(text);
@@ -63,7 +70,7 @@ export default function AiConnect() {
   const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:3001/api/v1').replace(/\/$/, '');
   const tokenPlaceholder = createdToken || 'fd_live_YOUR_TOKEN_HERE';
 
-  const curlExample = `curl -s "${apiBase}/ai-bridge/context" \\
+  const curlExample = `curl -s "${apiBase}/ai-bridge/tasks?mine=true" \\
   -H "Authorization: Bearer ${tokenPlaceholder}"`;
 
   const mcpSnippet = JSON.stringify(
@@ -86,7 +93,7 @@ export default function AiConnect() {
   if (error) {
     return (
       <div className="p-8 text-center text-sm text-rose-600">
-        {(error as any)?.response?.data?.error?.message || 'Only admins and project managers can manage remote AI connections.'}
+        {(error as any)?.response?.data?.error?.message || 'Could not load your AI connections.'}
       </div>
     );
   }
@@ -98,7 +105,9 @@ export default function AiConnect() {
           <Bot size={24} className="text-purple-600" /> Remote AI Connect
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-          Connect external AI tools (Claude Desktop, Antigravity, Cursor, ChatGPT actions, or scripts) to create projects, add staff to them, and prepare plans and daily tasks with a suggested person for each. Nobody is assigned until you approve: plans on the project's AI Planner page, daily tasks in Daily Dispatch.
+          Connect Claude or another AI tool to FlowDesk. Then you can ask it “what is my work?”, get everything about a task, and close it when it is done. It can do only what you can do yourself.
+          {canPlan && ' It can also create projects, add staff, and prepare plans and daily tasks. Nobody is assigned until you approve: plans on the project\'s AI Planner page, daily tasks in Daily Dispatch.'}
+          {' '}No Anthropic API key is needed: each person signs in with their own token below, which can be revoked any time. Never share your token.
         </p>
       </div>
 
@@ -120,7 +129,7 @@ export default function AiConnect() {
           </div>
         </div>
         <div className="grid sm:grid-cols-2 gap-2">
-          {Object.entries(SCOPE_LABELS).map(([scope, desc]) => (
+          {Object.entries(SCOPE_LABELS).filter(([scope]) => available.includes(scope)).map(([scope, desc]) => (
             <label key={scope} className="flex items-start gap-2 text-xs p-2 rounded-lg border border-gray-100 dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40">
               <input type="checkbox" checked={scopes.includes(scope)} onChange={() => toggleScope(scope)} className="mt-0.5 rounded" />
               <span>
@@ -222,7 +231,7 @@ export default function AiConnect() {
             {curlExample}
           </pre>
           <p className="text-[11px] text-gray-500">
-            Endpoints: <code className="font-mono">GET /ai-bridge/context</code>, <code className="font-mono">POST /ai-bridge/projects</code>, <code className="font-mono">POST /ai-bridge/projects/:id/members</code>, <code className="font-mono">POST /ai-bridge/projects/:id/plans/import</code>, <code className="font-mono">POST /ai-bridge/daily/assign</code>.
+            Endpoints: <code className="font-mono">GET /ai-bridge/tasks</code>, <code className="font-mono">GET /ai-bridge/tasks/FDA-12</code>{canPlan && <>, <code className="font-mono">GET /ai-bridge/context</code>, <code className="font-mono">POST /ai-bridge/projects</code>, <code className="font-mono">POST /ai-bridge/projects/:id/members</code>, <code className="font-mono">POST /ai-bridge/projects/:id/plans/import</code>, <code className="font-mono">POST /ai-bridge/daily/assign</code></>}.
           </p>
         </div>
       </div>

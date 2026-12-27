@@ -1,16 +1,19 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { Router } from 'express';
+import { Router, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma, io } from '../server';
 import { authenticateFlexible, AuthRequest } from '../middleware/authenticate';
-import { resolveProjectRole } from '../middleware/projectAccess';
+import { issueAccess, resolveProjectRole, testCaseAccess, visibleProjects } from '../middleware/projectAccess';
 import { route, HttpError } from '../utils/http';
 import { parseGithubUrl } from '../planner/github';
 import { parseSkills, parseReferenceUiUrls, testCaseSchema, PLAN_JSON_SCHEMA } from '../planner/schema';
 import { taskDetailFields } from '../schemas/taskDetails';
+import { IssuesController } from '../controllers/issues.controller';
+import { TestCasesController } from '../controllers/testcases.controller';
+import { DailyController } from '../controllers/daily.controller';
 import { config } from '../config';
 import { IssueService } from '../services/IssueService';
 import { DailyService, assertAssignable, getOrgContext, normalizeDate } from '../services/DailyService';
@@ -119,6 +122,7 @@ router.get(
   bridgeLimiter,
   route(async (req, res) => {
     const ctx = await getOrgContext(req.user!.id);
+    if (!ctx.canDispatch) throw new HttpError(403, 'FORBIDDEN', 'Only the MD and project managers can connect Claude');
     const date = normalizeDate(req.query.date ? String(req.query.date) : undefined, ctx.timezone);
 
     const projectWhere = ctx.isOrgAdmin
@@ -505,5 +509,111 @@ router.get(
     });
   }),
 );
+
+/* ── Everyone's own work: the board through their AI, with exactly their own permissions ── */
+
+const taskRead = [authenticateFlexible(['tasks:read']), bridgeLimiter];
+const taskWrite = [authenticateFlexible(['tasks:write']), bridgeLimiter];
+
+/** Lets :id be a task number people use, such as FDA-12, as well as an id. */
+async function taskByNumber(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const [, key, number] = /^([A-Za-z0-9]+)-(\d{1,9})$/.exec(req.params.id) ?? [];
+    if (key) {
+      const issue = await prisma.issue.findFirst({
+        where: { issueNumber: Number(number), project: { key: { in: [key, key.toUpperCase()] }, ...visibleProjects(req.user!.id) } },
+        select: { id: true },
+      });
+      if (!issue) return res.status(404).json({ error: { code: 'NOT_FOUND', message: `There is no task ${req.params.id} in your projects` } });
+      req.params.id = issue.id;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Checks the body and passes on only the fields named here, so an AI can't assign or re-plan work this way. */
+const onlyBody = (schema: z.AnyZodObject) => (req: AuthRequest, _res: Response, next: NextFunction) => {
+  const parsed = schema.strict().safeParse(req.body ?? {});
+  if (!parsed.success) return next(parsed.error);
+  req.body = parsed.data;
+  next();
+};
+
+router.get('/tasks', ...taskRead, route(async (req, res) => {
+  const q = z.object({
+    project: z.string().max(60).optional(), mine: z.enum(['true', 'false']).optional(), done: z.enum(['true', 'false']).optional(),
+  }).parse(req.query);
+  const visible = visibleProjects(req.user!.id);
+  const projects = await prisma.project.findMany({
+    where: { AND: [visible, { status: { not: 'archived' } }, q.project ? { OR: [{ id: q.project }, { key: { in: [q.project, q.project.toUpperCase()] } }] } : {}] },
+    select: { id: true, key: true, name: true, statuses: { select: { name: true, category: true }, orderBy: { position: 'asc' } } },
+    orderBy: { name: 'asc' },
+  });
+  if (q.project && !projects.length) throw new HttpError(404, 'NOT_FOUND', `You have no project ${q.project}`);
+  const where = {
+    projectId: { in: projects.map((p) => p.id) },
+    ...(q.mine === 'true' ? { assigneeId: req.user!.id } : {}),
+    ...(q.done === 'true' ? {} : { status: { category: { not: 'done' } } }),
+  };
+  const LIMIT = 200;
+  const [tasks, total] = await Promise.all([
+    prisma.issue.findMany({
+      where, take: LIMIT, orderBy: [{ projectId: 'asc' }, { issueNumber: 'asc' }],
+      select: {
+        issueNumber: true, title: true, type: true, priority: true, dueDate: true, scheduledDate: true, blockedReason: true, backendReadyAt: true,
+        status: { select: { name: true } }, assignee: { select: { id: true, name: true } }, project: { select: { key: true } },
+      },
+    }),
+    prisma.issue.count({ where }),
+  ]);
+  res.json({
+    data: {
+      projects,
+      tasks: tasks.map(({ issueNumber, project, status, assignee, ...t }) => ({
+        task: `${project.key}-${issueNumber}`, ...t, status: status.name, assignee: assignee?.name ?? null, mine: assignee?.id === req.user!.id,
+      })),
+      total,
+      ...(total > LIMIT ? { note: `Only the first ${LIMIT} are listed. Ask for one project, or only your own tasks.` } : {}),
+    },
+  });
+}));
+
+router.get('/tasks/:id', ...taskRead, taskByNumber, issueAccess('viewer'), IssuesController.get);
+router.get('/tasks/:id/test-cases', ...taskRead, taskByNumber, issueAccess('viewer'), route(async (req, res) => {
+  const rows = await prisma.testCase.findMany({
+    where: { issueId: req.params.id }, orderBy: { createdAt: 'asc' },
+    select: { id: true, title: true, preconditions: true, steps: true, expectedResult: true, status: true },
+  });
+  res.json({ data: rows.map((t) => ({ ...t, steps: JSON.parse(t.steps || '[]') })) });
+}));
+
+router.put('/tasks/:id', ...taskWrite, taskByNumber, issueAccess('member', true),
+  onlyBody(z.object({ acceptanceCriteria: taskDetailFields.acceptanceCriteria, endpoints: taskDetailFields.endpoints })), IssuesController.update);
+router.post('/tasks/:id/status', ...taskWrite, taskByNumber, issueAccess('member', true), onlyBody(z.object({ status: z.string().trim().min(1).max(60) })),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const statuses = await prisma.issueStatus.findMany({
+        where: { project: { issues: { some: { id: req.params.id } } } }, orderBy: { position: 'asc' },
+      });
+      const wanted = String(req.body.status).toLowerCase();
+      const status = statuses.find((s) => s.name.toLowerCase() === wanted)
+        ?? (['done', 'close', 'closed', 'complete', 'completed'].includes(wanted) ? statuses.find((s) => s.category === 'done') : undefined);
+      if (!status) {
+        return res.status(400).json({ error: { code: 'BAD_REQUEST', message: `Unknown status. This project has: ${statuses.map((s) => s.name).join(', ')}` } });
+      }
+      req.body = { statusId: status.id };
+      await IssuesController.updateStatus(req, res);
+    } catch (err) {
+      next(err);
+    }
+  });
+router.post('/tasks/:id/comments', ...taskWrite, taskByNumber, issueAccess('member'), onlyBody(z.object({ content: z.string().trim().min(1).max(5000) })), IssuesController.addComment);
+router.post('/tasks/:id/timelogs', ...taskWrite, taskByNumber, issueAccess('member'),
+  onlyBody(z.object({ hours: z.number().positive().max(24), description: z.string().max(500).optional() })), IssuesController.logTime);
+router.post('/tasks/:id/block', ...taskWrite, taskByNumber, issueAccess('member', true), DailyController.blockIssue);
+router.post('/tasks/:id/backend-ready', ...taskWrite, taskByNumber, issueAccess('member', true), onlyBody(z.object({ ready: z.boolean().optional() })), IssuesController.setBackendReady);
+router.post('/test-cases/:id/executions', ...taskWrite, testCaseAccess('member'), TestCasesController.execute);
 
 export default router;

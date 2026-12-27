@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../server';
-import { authenticate, API_TOKEN_SCOPES } from '../middleware/authenticate';
+import { authenticate, API_TOKEN_SCOPES, TASK_SCOPES } from '../middleware/authenticate';
 import { route, HttpError } from '../utils/http';
 import { hashToken } from '../utils/tokens';
 
@@ -15,7 +15,7 @@ const createTokenSchema = z.object({
   expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
 });
 
-async function requireDispatcher(userId: string) {
+async function tokenOwner(userId: string) {
   const [orgMember, managedProject] = await Promise.all([
     prisma.orgMember.findFirst({ where: { userId }, select: { orgId: true, role: true } }),
     prisma.projectMember.findFirst({
@@ -24,11 +24,8 @@ async function requireDispatcher(userId: string) {
     }),
   ]);
   if (!orgMember) throw new HttpError(403, 'FORBIDDEN', 'Not an organization member');
-  const allowed = orgMember.role === 'owner' || orgMember.role === 'admin' || !!managedProject;
-  if (!allowed) {
-    throw new HttpError(403, 'FORBIDDEN', 'Only admins and project managers can create AI connection tokens.');
-  }
-  return orgMember;
+  const runsProjects = orgMember.role === 'owner' || orgMember.role === 'admin' || !!managedProject;
+  return { ...orgMember, scopes: (runsProjects ? API_TOKEN_SCOPES : TASK_SCOPES) as readonly string[] };
 }
 
 function parseScopes(raw: string): string[] {
@@ -43,7 +40,7 @@ function parseScopes(raw: string): string[] {
 router.get(
   '/',
   route(async (req, res) => {
-    const orgMember = await requireDispatcher(req.user!.id);
+    const orgMember = await tokenOwner(req.user!.id);
     const isAdmin = orgMember.role === 'owner' || orgMember.role === 'admin';
     const tokens = await prisma.apiToken.findMany({
       where: {
@@ -65,7 +62,7 @@ router.get(
     });
     res.json({
       data: tokens.map((t) => ({ ...t, scopes: parseScopes(t.scopes) })),
-      meta: { availableScopes: API_TOKEN_SCOPES },
+      meta: { availableScopes: orgMember.scopes },
     });
   }),
 );
@@ -73,8 +70,11 @@ router.get(
 router.post(
   '/',
   route(async (req, res) => {
-    const orgMember = await requireDispatcher(req.user!.id);
+    const orgMember = await tokenOwner(req.user!.id);
     const input = createTokenSchema.parse(req.body);
+    if (input.scopes.some((s) => !orgMember.scopes.includes(s))) {
+      throw new HttpError(403, 'FORBIDDEN', 'Only the MD and project managers can let an AI plan or hand out work');
+    }
     const rawSecret = crypto.randomBytes(24).toString('hex');
     const rawToken = `fd_live_${rawSecret}`;
     const prefix = rawToken.slice(0, 14);
@@ -115,7 +115,7 @@ router.post(
 router.delete(
   '/:id',
   route(async (req, res) => {
-    const orgMember = await requireDispatcher(req.user!.id);
+    const orgMember = await tokenOwner(req.user!.id);
     const isAdmin = orgMember.role === 'owner' || orgMember.role === 'admin';
     const existing = await prisma.apiToken.findFirst({
       where: { id: req.params.id, orgId: orgMember.orgId },
